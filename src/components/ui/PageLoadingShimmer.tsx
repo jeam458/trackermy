@@ -1,18 +1,30 @@
 'use client'
 
-import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+
+import { AppInitialLoadScreen } from '@/components/ui/AppInitialLoadScreen'
 
 type Props = {
   label?: string
 }
 
 /**
- * Vista de carga minimalista con spinner animado.
+ * Pantalla de carga a nivel viewport (portal) para tapar chrome del dashboard
+ * hasta que la página client termine de hidratar datos.
  */
 export function PageLoadingShimmer({ label = 'Cargando…' }: Props) {
-  return (
-    <div className="min-h-screen bg-gdh-canvas-2 flex flex-col items-center justify-center px-6 pb-24">
-      <BrandLogoLoader label={label} compact showRing />
-    </div>
-  )
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
+
+  useEffect(() => {
+    setPortalRoot(document.body)
+  }, [])
+
+  const screen = <AppInitialLoadScreen label={label} />
+
+  if (!portalRoot) {
+    return screen
+  }
+
+  return createPortal(screen, portalRoot)
 }

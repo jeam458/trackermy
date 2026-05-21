@@ -35,10 +35,16 @@
  * - **Pet** → solo **refleja** `PetEmotion` + animaciones; la “inteligencia” de tono vive en el resolver y en la guía.
  */
 
-/** SVG de marca servido desde `public/`. */
-export const PET_BRAND_SVG_URL = '/brand/pet.svg'
+/** Incrementar al cambiar `public/brand/patt-pet.png` o `pet.svg` (invalida caché del fetch). */
+export const PET_BRAND_ASSET_VERSION = '6'
 
-/** Marca oficial vector en DOM (prioridad 1). Apagado: nuevo pet es raster en `PET_ROSTRO_SINGLE_URL`. */
+/** SVG de marca servido desde `public/` (wrapper raster o vector legacy). */
+export const PET_BRAND_SVG_URL = `/brand/pet.svg?v=${PET_BRAND_ASSET_VERSION}`
+
+/**
+ * SVG inline en DOM (prioridad 1). Con arte raster (`<image>`) preferir `false` y
+ * `PET_ROSTRO_SINGLE_URL` — evita caché del SVG legacy y href relativos rotos en `/dashboard/*`.
+ */
 export const USE_PET_BRAND_SVG = false
 
 /**

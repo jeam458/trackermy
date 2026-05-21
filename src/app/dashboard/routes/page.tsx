@@ -30,6 +30,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { cn } from '@/lib/utils'
 import { getAuthUserOrNull } from '@/lib/authSession'
@@ -260,6 +262,8 @@ export default function RoutesPage() {
   const [mapPreviewLoadingRouteId, setMapPreviewLoadingRouteId] = useState<string | null>(null)
   const hasLoadedRoutesRef = useRef(false)
 
+  useDashboardPageContentReady(!isLoading && !!user)
+
   const repository = useMemo(() => new SupabaseRouteRepository(), [])
   const supabase = useMemo(() => createClient(), [])
 
@@ -392,27 +396,12 @@ export default function RoutesPage() {
     }
   }
 
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <div className="text-center">
-          <BrandLogoLoader label="Cargando rutas..." compact showRing />
-        </div>
-      </div>
-    )
-  }
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <BrandLogoLoader label="Cargando rutas..." compact showRing />
-      </div>
-    )
-  }
-
   return (
-    <div className="gdh-immersive-page text-slate-100 pb-28">
-      <DashboardAppTopBar
+    <DashboardPageShell
+      className="gdh-immersive-page text-slate-100"
+      contentMaxWidth="7xl"
+      header={
+        <DashboardAppTopBar
         leading={
           <AnimeIconButton
             label="Menú"
@@ -439,10 +428,15 @@ export default function RoutesPage() {
             </Link>
           </DashboardAppTopBarTrailingCluster>
         }
-      />
-
-      {/* Contenido */}
-      <main className="max-w-7xl mx-auto p-4">
+        />
+      }
+    >
+      {!user || isLoading ? (
+        <div className="flex min-h-[min(55vh,400px)] items-center justify-center py-16">
+          <BrandLogoLoader label="Cargando rutas..." compact showRing />
+        </div>
+      ) : (
+      <main>
         {error ? (
           <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 text-center">
             <p className="text-red-400">{error}</p>
@@ -525,6 +519,7 @@ export default function RoutesPage() {
           </>
         )}
       </main>
-    </div>
+      )}
+    </DashboardPageShell>
   )
 }

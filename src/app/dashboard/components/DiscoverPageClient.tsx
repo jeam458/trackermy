@@ -13,7 +13,6 @@ import { createClient } from '@/core/infrastructure/supabase/client'
 import { Route } from '@/core/domain/Route'
 import { clampMps, mpsToKmh } from '@/lib/attemptSpeedDisplay'
 import { fadeSlideIn, staggerIn } from '@/lib/animeUi'
-import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
@@ -24,6 +23,12 @@ import {
   DashboardAppTopBarInner,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import {
+  DASHBOARD_SECTION_DESC_CLASS,
+  DASHBOARD_SECTION_TITLE_CLASS,
+} from '@/app/dashboard/components/dashboardTypography'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 
 const repoRef = { current: new SupabaseRouteRepository() }
 
@@ -131,6 +136,7 @@ export default function DiscoverPageClient() {
   const [popularStats, setPopularStats] = useState<Record<string, PopularRouteStats>>({})
   const [fastestRiders, setFastestRiders] = useState<Record<string, FastestRiderRow>>({})
   const [routesReady, setRoutesReady] = useState(false)
+  useDashboardPageContentReady(routesReady)
   const [showSearch, setShowSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [searchResults, setSearchResults] = useState<Route[]>([])
@@ -375,19 +381,18 @@ export default function DiscoverPageClient() {
     },
   ] as const
 
-  if (!routesReady) {
-    return <PageLoadingShimmer label="Cargando rutas…" />
-  }
-
   return (
-    <div className="min-h-screen bg-gdh-canvas-2 text-slate-100">
-      <motion.header
-        ref={headerRef}
-        className={DASHBOARD_APP_TOP_BAR_SHELL_CLASS}
-        initial={{ opacity: 0, y: -8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      >
+    <DashboardPageShell
+      className="bg-gdh-canvas-2 text-slate-100"
+      contentClassName="space-y-4 !p-3"
+      header={
+        <motion.header
+          ref={headerRef}
+          className={DASHBOARD_APP_TOP_BAR_SHELL_CLASS}
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
         <DashboardAppTopBarInner
           leading={
             <AnimeIconButton
@@ -491,9 +496,16 @@ export default function DiscoverPageClient() {
             </div>
           ) : null}
         </DashboardAppTopBarInner>
-      </motion.header>
-
-      <div ref={contentRef} className="p-3 max-w-lg mx-auto space-y-4 pb-28">
+        </motion.header>
+      }
+    >
+      {!routesReady ? (
+        <div className="flex min-h-[min(60vh,420px)] flex-col items-center justify-center gap-3 py-16 text-slate-400">
+          <BrandSpinner className="shrink-0" size={28} />
+          <p className="text-sm font-medium">Cargando rutas…</p>
+        </div>
+      ) : (
+      <div ref={contentRef} className="space-y-4">
         <motion.section
           ref={mapSectionRef}
           className="relative w-full overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-black/40 [will-change:opacity,transform]"
@@ -501,7 +513,7 @@ export default function DiscoverPageClient() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.06 }}
         >
-          <div className="h-[min(42vh,320px)] w-full min-h-0 transition-[height] duration-300 ease-out">
+          <div className="h-[min(34vh,260px)] w-full min-h-0 transition-[height] duration-300 ease-out">
             <MapPlaceholderWrapper />
           </div>
         </motion.section>
@@ -533,9 +545,9 @@ export default function DiscoverPageClient() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.16 }}
           >
-            <div className="space-y-1">
-              <h2 className="text-[1.65rem] leading-none font-bold text-slate-100">Popular Rutas</h2>
-              <p className="text-[11px] text-slate-500 leading-snug">
+            <div className="space-y-0.5">
+              <h2 className={DASHBOARD_SECTION_TITLE_CLASS}>Popular Rutas</h2>
+              <p className={DASHBOARD_SECTION_DESC_CLASS}>
                 Orden por bajadas públicas en los últimos 7 días (y hoy si aplica).
               </p>
             </div>
@@ -566,6 +578,7 @@ export default function DiscoverPageClient() {
           </motion.section>
         )}
       </div>
-    </div>
+      )}
+    </DashboardPageShell>
   )
 }

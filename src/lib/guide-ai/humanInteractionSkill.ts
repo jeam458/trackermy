@@ -1,6 +1,9 @@
 /**
  * Skill de interacción humana para el pet/guía.
  *
+ * **Skill Cursor:** `.cursor/skills/coach-humanization/SKILL.md`
+ * **Runtime unificado:** `coachHumanizationSkill.ts` (plantillas replay + bloque LLM).
+ *
  * Objetivo:
  * - Relación copiloto ↔ rider adulto: paridad, no paternalismo ni “manual para niños”.
  * - Útil y concreto sin infantilizar ni endulzar de más.

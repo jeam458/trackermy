@@ -4,7 +4,6 @@ import { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallba
 import { animate } from 'animejs'
 import dynamic from 'next/dynamic'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { createClient } from '@/core/infrastructure/supabase/client'
 import { User } from '@/core/domain/User'
 import type { Route } from '@/core/domain/Route'
 import { RouteMapEditorDynamic } from '@/components/routes/MapWrapper'
@@ -15,8 +14,6 @@ import {
   formatSpeed,
   type MapPoint,
 } from '@/hooks/useGPSRecorder'
-import { GPSTrackProcessingService } from '@/core/application/CreateRouteUseCase'
-import { DEFAULT_GPS_FILTER_CONFIG } from '@/core/domain/GPSTrack'
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import { ProfileRepository } from '@/core/infrastructure/repositories/ProfileRepository'
 import { MAP_AVATAR_THUMB_IMG_CLASS } from '@/components/routes/mapTheme'
@@ -26,26 +23,24 @@ import {
   haversineMeters,
   openAppLocationSettings,
 } from '@/services/recordingLocationPreflight'
-import { buildRouteAttemptInsert } from '@/lib/routeAttemptInsert'
-import { appendExtrapolatedFinishMetaGps } from '@/lib/routeAttemptGateTiming'
 import { toast } from '@/lib/toast'
 import { getAuthUserOrNull } from '@/lib/authSession'
 import { logRouteTrackDiagnostics } from '@/lib/routeTrackDiagnostics'
 import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
 import { tryPersistRouteIconFromLocalAi } from '@/lib/refineRouteIconWithLocalAi'
-import { snapGpsPointsToPublishedRoute } from '@/lib/snapGpsToReferenceRoute'
+import { snapGpsToPolylineIfClose } from '@/lib/gpsPositionSnap'
+import { GpsWeakSignalHint } from '@/components/gps/GpsWeakSignalHint'
 import {
+  ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M,
   ROUTE_ATTEMPT_MAX_OFF_ROUTE_M,
   ROUTE_ATTEMPT_START_END_RADIUS_M,
 } from '@/lib/routeAttemptConstants'
+import { savePrivateFreeRide } from '@/lib/saveRecordedFreeRide'
+import { savePublishedRouteAttempt } from '@/lib/savePublishedRouteAttempt'
 import type { RouteAttemptGatesConfig } from '@/hooks/useGPSRecorder'
-import {
-  applyOsmSnapsToProcessedTrack,
-} from '@/lib/trackSnapPipeline'
-import { applyOfflineHmmSnapToProcessedTrackIfAvailable } from '@/lib/offlineHmmSnap'
 import type { RouteTrackType } from '@/core/domain/Route'
-import { RoutePerformanceService, type GPSPoint } from '@/services/RoutePerformanceService'
+import type { GPSPoint } from '@/services/RoutePerformanceService'
 import { RecordRouteSelectionPanel } from './components/RecordRouteSelectionPanel'
 import { RecordingControlsBar } from './components/RecordingControlsBar'
 import { RecordExistingRouteStatus } from './components/RecordExistingRouteStatus'
@@ -62,6 +57,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import { MobileScreen } from '@/components/ui/mobile-primitives'
 import { RECORD_SCREEN_ENTRY_QUERY } from '@/lib/recordScreenEntry'
 import { cn } from '@/lib/utils'
 import { downloadTileRegion, listOfflineTileRegions } from '@/lib/tileOfflineCache'
@@ -89,8 +86,8 @@ const SelectedRoutePreviewMap = dynamic(
   }
 )
 
-/** Misma escala que el radio de salida del intento: hay que estar cerca del partidor para armar. */
-const PROXIMITY_START_M = ROUTE_ATTEMPT_START_END_RADIUS_M
+/** Distancia máxima al partidor para armar grabación (el cronómetro exige menos, vía radio efectivo). */
+const PROXIMITY_ARM_M = ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M
 const COUNTDOWN_STROKE_LEN = 264
 const RECORD_DEEP_LINK_CACHE_KEY = 'record:deep-link-route-id'
 
@@ -340,9 +337,12 @@ export default function RecordRoutePage() {
   const [checkingPosition, setCheckingPosition] = useState(false)
   const [startingArm, setStartingArm] = useState(false)
   /** Copia al detener grabación para el modal (evita leer solo ref en JSX). */
-  const [saveContext, setSaveContext] = useState<'new' | { routeId: string }>('new')
+  const [saveContext, setSaveContext] = useState<
+    'new' | { routeId: string } | { kind: 'free_ride'; sourceRouteId?: string }
+  >('new')
   /** Primer GPS para centrar mapa antes de grabar */
   const [mapBootstrapPos, setMapBootstrapPos] = useState<[number, number] | null>(null)
+  const [mapBootstrapAccuracy, setMapBootstrapAccuracy] = useState<number | null>(null)
   const [mapFlyBump, setMapFlyBump] = useState(0)
   /** Icono pequeño para mapa al grabar (map_avatar_url del perfil). */
   const [mapAvatarUrl, setMapAvatarUrl] = useState<string | null>(null)
@@ -406,6 +406,9 @@ export default function RecordRoutePage() {
     }
   }, [selectedRouteForPreview])
 
+  const onRecordingStoppedRef = useRef<(pts: MapPoint[]) => void>(() => {})
+  const finalizeInFlightRef = useRef(false)
+
   // Hook de grabación GPS
   const {
     isRecording,
@@ -421,6 +424,7 @@ export default function RecordRoutePage() {
     distanceMetersToStart,
     distanceMetersToEnd,
     routeAttemptGateTiming,
+    startGateCrossed,
     startRecording,
     stopRecording,
     pauseRecording,
@@ -438,6 +442,11 @@ export default function RecordRoutePage() {
     routeAttemptGates: routeAttemptGates,
     liveKalmanEnabled: true,
     hardRejectAccuracyM: 20,
+    liveReferenceSnapMaxM: 45,
+    liveReferenceHmmEnabled: true,
+    liveReferenceHmmWindow: 12,
+    kalmanAccuracyWeighted: true,
+    onRecordingStopped: (pts) => onRecordingStoppedRef.current(pts),
   })
 
   useEffect(() => {
@@ -597,14 +606,15 @@ export default function RecordRoutePage() {
       try {
         const pos = await getQuickPosition()
         setMapBootstrapPos([pos.latitude, pos.longitude])
+        setMapBootstrapAccuracy(pos.accuracy)
         setMapShowsRiderAvatar(true)
         setMapFlyBump((n) => n + 1)
         const d = haversineMeters(pos.latitude, pos.longitude, r.startCoord[0], r.startCoord[1])
         setDistanceToStartM(d)
-        if (d > PROXIMITY_START_M) {
+        if (d > PROXIMITY_ARM_M) {
           toast.warning(
             'Aún lejos del partidor',
-            `Estás a ${Math.round(d)} m del inicio. Acércate a ≤ ${PROXIMITY_START_M} m para habilitar «Iniciar ruta».`,
+            `Estás a ${Math.round(d)} m del inicio. Acércate a ≤ ${PROXIMITY_ARM_M} m para habilitar «Iniciar ruta».`,
             { duration: 7800 }
           )
         } else {
@@ -700,6 +710,7 @@ export default function RecordRoutePage() {
         const pos = await getQuickPosition()
         if (cancelled) return
         setMapBootstrapPos([pos.latitude, pos.longitude])
+        setMapBootstrapAccuracy(pos.accuracy)
         setMapShowsRiderAvatar(true)
         setMapFlyBump((n) => n + 1)
         const d = haversineMeters(pos.latitude, pos.longitude, r.startCoord[0], r.startCoord[1])
@@ -731,14 +742,38 @@ export default function RecordRoutePage() {
    */
   const riderPreviewPoint = useMemo((): MapPoint | null => {
     if (isRecording || !mapBootstrapPos) return null
-    if (selectedRouteId != null) {
-      return { latitude: mapBootstrapPos[0], longitude: mapBootstrapPos[1] }
+    const show =
+      selectedRouteId != null || mapShowsRiderAvatar
+    if (!show) return null
+
+    const raw: MapPoint = {
+      latitude: mapBootstrapPos[0],
+      longitude: mapBootstrapPos[1],
+      accuracy: mapBootstrapAccuracy ?? undefined,
     }
-    if (mapShowsRiderAvatar) {
-      return { latitude: mapBootstrapPos[0], longitude: mapBootstrapPos[1] }
+    if (publishedReferencePathPoints && publishedReferencePathPoints.length >= 2) {
+      const snapped = snapGpsToPolylineIfClose(
+        raw.latitude,
+        raw.longitude,
+        publishedReferencePathPoints,
+        50,
+        'preview'
+      )
+      return {
+        ...raw,
+        latitude: snapped.latitude,
+        longitude: snapped.longitude,
+      }
     }
-    return null
-  }, [isRecording, mapBootstrapPos, mapShowsRiderAvatar, selectedRouteId])
+    return raw
+  }, [
+    isRecording,
+    mapBootstrapPos,
+    mapBootstrapAccuracy,
+    mapShowsRiderAvatar,
+    selectedRouteId,
+    publishedReferencePathPoints,
+  ])
 
   const recordingPickList = recordingPickQuery.trim() ? recordingSearchHits : routes
 
@@ -855,6 +890,7 @@ export default function RecordRoutePage() {
     try {
       const pos = await getQuickPosition()
       setMapBootstrapPos([pos.latitude, pos.longitude])
+      setMapBootstrapAccuracy(pos.accuracy)
       setMapShowsRiderAvatar(true)
       setMapFlyBump((n) => n + 1)
       return true
@@ -1000,6 +1036,7 @@ export default function RecordRoutePage() {
         const pos = await getQuickPosition()
         if (!cancelled) {
           setMapBootstrapPos([pos.latitude, pos.longitude])
+          setMapBootstrapAccuracy(pos.accuracy)
           setMapFlyBump((n) => n + 1)
         }
       } catch {
@@ -1043,6 +1080,8 @@ export default function RecordRoutePage() {
     setCheckingPosition(true)
     try {
       const pos = await getQuickPosition()
+      setMapBootstrapPos([pos.latitude, pos.longitude])
+      setMapBootstrapAccuracy(pos.accuracy)
       setDistanceToStartM(
         haversineMeters(
           pos.latitude,
@@ -1071,6 +1110,34 @@ export default function RecordRoutePage() {
     if (!resolveRouteForDistance()) return
     void refreshDistanceToSelectedRoute()
   }, [selectedRouteId, routes, selectedRouteSnapshot, resolveRouteForDistance, refreshDistanceToSelectedRoute])
+
+  /** Con ruta elegida, refresca posición en vivo (fixes frescos, sin caché). */
+  useEffect(() => {
+    if (!selectedRouteId || isRecording) return
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return
+    const route = resolveRouteForDistance()
+    if (!route) return
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude
+        const lng = pos.coords.longitude
+        const acc =
+          pos.coords.accuracy != null && Number.isFinite(pos.coords.accuracy)
+            ? pos.coords.accuracy
+            : null
+        setMapBootstrapPos([lat, lng])
+        setMapBootstrapAccuracy(acc)
+        setMapShowsRiderAvatar(true)
+        setDistanceToStartM(
+          haversineMeters(lat, lng, route.startCoord[0], route.startCoord[1])
+        )
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    )
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [selectedRouteId, isRecording, resolveRouteForDistance])
 
   useEffect(() => {
     if (armCountdown === null) return
@@ -1119,11 +1186,11 @@ export default function RecordRoutePage() {
       if (selectedRouteId) {
         if (
           distanceToStartM === null ||
-          distanceToStartM > PROXIMITY_START_M
+          distanceToStartM > PROXIMITY_ARM_M
         ) {
           toast.warning(
             'Muy lejos del partidor',
-            `Para grabar sobre una ruta existente debes estar a menos de ${PROXIMITY_START_M} m de su inicio (ahora: ${distanceToStartM != null ? Math.round(distanceToStartM) : 'sin lectura'} m). Cambia a «Nueva ruta» o acércate al punto de partida.`,
+            `Para grabar debes estar a ≤ ${PROXIMITY_ARM_M} m del inicio (ahora: ${distanceToStartM != null ? Math.round(distanceToStartM) : 'sin lectura'} m). El cronómetro arranca al cruzar ~${ROUTE_ATTEMPT_START_END_RADIUS_M} m del partidor (más margen si el GPS es impreciso).`,
             { duration: 9000 }
           )
           return
@@ -1157,23 +1224,93 @@ export default function RecordRoutePage() {
   // Manejar detención (última toma de alta presión al cerrar = trazo hasta el destino real)
   const handleStop = () => {
     setStopGateError(null)
-    void stopRecording()
-      .then((finalPts) => {
-        if (finalPts.length > 1) {
-          setSaveContext(
-            recordingTargetRef.current === 'new'
-              ? 'new'
-              : { routeId: recordingTargetRef.current.routeId }
-          )
-          setShowSaveModal(true)
-        }
-      })
-      .catch((e) => {
-        setStopGateError(
-          e instanceof Error ? e.message : 'No se pudo finalizar la grabación'
-        )
-      })
+    void stopRecording().catch((e) => {
+      setStopGateError(
+        e instanceof Error ? e.message : 'No se pudo finalizar la grabación'
+      )
+    })
   }
+
+  const resetAfterPersist = useCallback(() => {
+    setShowSaveModal(false)
+    clearRecording()
+    setRouteName('')
+    setRouteDescription('')
+    setNewRouteSelectedName(null)
+    setTrackType('trail')
+    setUseOsmRoadSnap(false)
+    setUseOsmTrailSnap(false)
+    setSaveContext('new')
+    recordingTargetRef.current = 'new'
+  }, [clearRecording])
+
+  /** Tras detener: intento válido → guardado automático; incompleto / libre → modal. */
+  const finalizeAfterStop = useCallback(
+    async (finalPts: MapPoint[]) => {
+      if (finalizeInFlightRef.current || finalPts.length < 2) return
+      finalizeInFlightRef.current = true
+      setSaveError(null)
+
+      const target = recordingTargetRef.current
+
+      try {
+        if (target !== 'new' && user) {
+          setIsSaving(true)
+          const result = await savePublishedRouteAttempt({
+            routeId: target.routeId,
+            userId: user.id,
+            exportedPoints: finalPts,
+            toGpsPoints: exportedToGpsPoints,
+            routesInMemory: routes,
+            offRouteFlag: routeAttemptOffRoute,
+            startGateCrossed,
+            gateTiming: routeAttemptGateTiming,
+          })
+
+          if (result.kind === 'valid_attempt_saved') {
+            toast.success(
+              'Intento guardado',
+              `Tu tiempo quedó registrado en «${result.routeName}».`,
+              { duration: 6500 }
+            )
+            resetAfterPersist()
+            router.push(routeViewUrl(result.routeId, 'record'))
+            return
+          }
+
+          setIsSaving(false)
+          setSaveContext({ kind: 'free_ride', sourceRouteId: target.routeId })
+          setShowSaveModal(true)
+          return
+        }
+
+        setSaveContext('new')
+        setShowSaveModal(true)
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Error al guardar')
+        setSaveContext(
+          target === 'new' ? 'new' : { routeId: target.routeId }
+        )
+        setShowSaveModal(true)
+      } finally {
+        setIsSaving(false)
+        finalizeInFlightRef.current = false
+      }
+    },
+    [
+      user,
+      routes,
+      routeAttemptOffRoute,
+      startGateCrossed,
+      routeAttemptGateTiming,
+      resetAfterPersist,
+      router,
+    ]
+  )
+
+  useEffect(() => {
+    onRecordingStoppedRef.current = finalizeAfterStop
+  }, [finalizeAfterStop])
 
   // Manejar cancelación
   const handleCancel = () => {
@@ -1204,23 +1341,39 @@ export default function RecordRoutePage() {
     const target = recordingTargetRef.current
     const isAttempt = target !== 'new'
 
-    if (isAttempt && routeAttemptOffRoute) {
-      setSaveError(
-        `Intento no válido: te alejaste más de ${ROUTE_ATTEMPT_MAX_OFF_ROUTE_M} m de la ruta trazada en más de un tramo.`
-      )
-      return
-    }
-
     setIsSaving(true)
     setSaveError(null)
 
     try {
       const exportedPoints = exportPoints()
 
+      const recordedPathKm = pathLengthKmFromPoints(exportedPoints)
+
       if (isAttempt) {
         const routeId = target.routeId
-        const perfSvc = new RoutePerformanceService()
-        let gpsPoints = exportedToGpsPoints(exportedPoints)
+        const attemptResult = await savePublishedRouteAttempt({
+          routeId,
+          userId: user.id,
+          exportedPoints,
+          toGpsPoints: exportedToGpsPoints,
+          routesInMemory: routes,
+          offRouteFlag: routeAttemptOffRoute,
+          startGateCrossed,
+          gateTiming: routeAttemptGateTiming,
+        })
+
+        if (attemptResult.kind === 'valid_attempt_saved') {
+          toast.success(
+            'Intento guardado',
+            `Tu tiempo quedó registrado en «${attemptResult.routeName}».`,
+            { duration: 6500 }
+          )
+          setIsSaving(false)
+          resetAfterPersist()
+          router.push(routeViewUrl(routeId, 'record'))
+          return
+        }
+
         let routeForSnap = routes.find((r) => r.id === routeId)
         if (!routeForSnap || routeForSnap.trackPoints.length < 2) {
           const repo = new SupabaseRouteRepository()
@@ -1229,134 +1382,57 @@ export default function RecordRoutePage() {
             routeForSnap = fetched
           }
         }
-        if (routeForSnap && routeForSnap.trackPoints.length >= 2) {
-          gpsPoints = snapGpsPointsToPublishedRoute(gpsPoints, routeForSnap)
-          gpsPoints = appendExtrapolatedFinishMetaGps(
-            gpsPoints,
-            routeForSnap.endCoord[0],
-            routeForSnap.endCoord[1],
-            ROUTE_ATTEMPT_START_END_RADIUS_M
+
+        if (attemptResult.kind === 'free_ride') {
+          const saved = await savePrivateFreeRide({
+            userId: user.id,
+            exportedPoints,
+            toGpsPoints: exportedToGpsPoints,
+            pathLengthKm: recordedPathKm,
+            routeName: routeName.trim() || undefined,
+            routeDescription: routeDescription.trim() || undefined,
+            trackType,
+            useOsmRoadSnap,
+            useOsmTrailSnap,
+            sourceRouteName: routeForSnap?.name,
+            gateTiming: routeAttemptGateTiming,
+          })
+          toast.info(
+            'Guardado como ruta libre',
+            'Recorrido incompleto o fuera del trazado: solo aparece en tu actividad (sin ranking público).',
+            { duration: 8000 }
           )
+          void tryPersistRouteIconFromLocalAi({
+            routeId: saved.routeId,
+            name: saved.routeName,
+            description: routeDescription.trim() || undefined,
+            difficulty: 'Intermediate',
+          })
+          resetAfterPersist()
+          router.push('/dashboard/activity')
+          return
         }
-        const performance = perfSvc.analyzePerformance(gpsPoints)
-        const supabase = createClient()
-        const { error } = await supabase
-          .from('route_attempts')
-          .insert(
-            buildRouteAttemptInsert(
-              performance,
-              gpsPoints,
-              routeId,
-              user.id,
-              routeAttemptGateTiming
-            )
-          )
-        if (error) throw error
-        setIsSaving(false)
-        setShowSaveModal(false)
-        clearRecording()
-        setRouteName('')
-        setRouteDescription('')
-        setNewRouteSelectedName(null)
-        setTrackType('trail')
-        setUseOsmRoadSnap(false)
-        setUseOsmTrailSnap(false)
-        setSaveContext('new')
-        recordingTargetRef.current = 'new'
-        router.push(routeViewUrl(routeId, 'record'))
-        return
       }
 
-      const processingService = new GPSTrackProcessingService({
-        ...DEFAULT_GPS_FILTER_CONFIG,
-        skipKalmanInPostprocess: true,
+      const saved = await savePrivateFreeRide({
+        userId: user.id,
+        exportedPoints,
+        toGpsPoints: exportedToGpsPoints,
+        pathLengthKm: recordedPathKm,
+        routeName: routeName.trim() || undefined,
+        routeDescription: routeDescription.trim() || undefined,
+        trackType,
+        useOsmRoadSnap,
+        useOsmTrailSnap,
+        gateTiming: routeAttemptGateTiming,
       })
-      const gpsPointsRaw = exportedPoints.map((p) => ({
-        latitude: p.latitude,
-        longitude: p.longitude,
-        altitude: p.altitude,
-        accuracy: p.accuracy,
-        timestamp: p.timestamp,
-      }))
-
-      const processed = processingService.processTrack(gpsPointsRaw)
-      const snappedProcessed = await applyOsmSnapsToProcessedTrack(processingService, processed, {
-        useOsmRoad: useOsmRoadSnap,
-        useOsmTrail: useOsmTrailSnap,
-      })
-      const finalProcessed = await applyOfflineHmmSnapToProcessedTrackIfAvailable(
-        processingService,
-        snappedProcessed,
-        { maxSnapMeters: 85, mode: 'both' }
-      )
-
-      const recordedPathKm = pathLengthKmFromPoints(exportedPoints)
-      const validation = processingService.validateRoute(
-        [exportedPoints[0].latitude, exportedPoints[0].longitude],
-        [
-          exportedPoints[exportedPoints.length - 1].latitude,
-          exportedPoints[exportedPoints.length - 1].longitude,
-        ],
-        finalProcessed.points,
-        { recordedPathKm }
-      )
-
-      if (!validation.valid) {
-        setSaveError(validation.errors.join(', '))
-        setIsSaving(false)
-        return
-      }
-
-      const perfSvc = new RoutePerformanceService()
-      const gpsForAttempt = exportedToGpsPoints(exportedPoints)
-      const performance = perfSvc.analyzePerformance(gpsForAttempt)
-
-      const repository = new SupabaseRouteRepository()
-
-      const resolvedRouteName = routeName.trim() || suggestFreeRouteName()
-
-      const created = await repository.createRoute(
-        {
-          name: resolvedRouteName,
-          description: routeDescription.trim() || undefined,
-          difficulty: 'Intermediate',
-          trackType,
-          startCoord: [exportedPoints[0].latitude, exportedPoints[0].longitude],
-          endCoord: [
-            exportedPoints[exportedPoints.length - 1].latitude,
-            exportedPoints[exportedPoints.length - 1].longitude,
-          ],
-          trackPoints: finalProcessed.points.map((p) => ({
-            latitude: p.latitude,
-            longitude: p.longitude,
-            altitude: p.altitude,
-            accuracy: p.accuracy,
-          })),
-          isPublic: true,
-        },
-        user.id
-      )
 
       void tryPersistRouteIconFromLocalAi({
-        routeId: created.id,
-        name: resolvedRouteName,
+        routeId: saved.routeId,
+        name: saved.routeName,
         description: routeDescription.trim() || undefined,
         difficulty: 'Intermediate',
       })
-
-      const supabase = createClient()
-      const { error: attemptErr } = await supabase
-        .from('route_attempts')
-        .insert(
-          buildRouteAttemptInsert(
-            performance,
-            gpsForAttempt,
-            created.id,
-            user.id,
-            routeAttemptGateTiming
-          )
-        )
-      if (attemptErr) throw attemptErr
 
       setIsSaving(false)
       setShowSaveModal(false)
@@ -1369,7 +1445,7 @@ export default function RecordRoutePage() {
       setUseOsmTrailSnap(false)
       setSaveContext('new')
       recordingTargetRef.current = 'new'
-      router.push(routeViewUrl(created.id, 'record'))
+      router.push('/dashboard/activity')
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : 'Error guardando'
@@ -1467,7 +1543,12 @@ export default function RecordRoutePage() {
     routeSetupOpen || createRouteModalOpen || showSaveModal || entryChoiceModalOpen
 
   return (
-    <div className="gdh-immersive-page min-h-screen text-slate-100 relative flex flex-col">
+    <MobileScreen className="gdh-immersive-page relative text-slate-100">
+      <DashboardPageShell
+        contentMaxWidth="full"
+        contentClassName="!p-0 flex min-h-0 flex-1 flex-col"
+        header={
+          <>
       <Suspense fallback={null}>
         <RecordPresetFromUrl
           routes={routes}
@@ -1540,7 +1621,10 @@ export default function RecordRoutePage() {
           </DashboardAppTopBarTrailingCluster>
         }
       />
-
+          </>
+        }
+      >
+      <div className="flex min-h-0 flex-1 flex-col">
       <RecordRouteSelectionPanel
         isRecording={isRecording}
         showRoutePresetLoading={showRoutePresetLoading}
@@ -1584,6 +1668,7 @@ export default function RecordRoutePage() {
           distanceMetersToEnd={distanceMetersToEnd}
           startEndRadiusM={ROUTE_ATTEMPT_START_END_RADIUS_M}
           maxOffRouteM={ROUTE_ATTEMPT_MAX_OFF_ROUTE_M}
+          gpsAccuracyM={currentAccuracy}
         />
 
         <div
@@ -1681,6 +1766,15 @@ export default function RecordRoutePage() {
           />
         )}
 
+        {!isRecording && selectedRouteId && !recordingUiModalOpen ? (
+          <div
+            className="fixed left-0 right-0 z-[12001] mx-auto max-w-md px-3"
+            style={{ bottom: 'calc(max(5.5rem, env(safe-area-inset-bottom)) + 4.5rem)' }}
+          >
+            <GpsWeakSignalHint accuracyM={mapBootstrapAccuracy} />
+          </div>
+        ) : null}
+
         {/* Controles de grabación */}
         <RecordingControlsBar
           hidden={recordingUiModalOpen}
@@ -1691,7 +1785,7 @@ export default function RecordRoutePage() {
           selectedRouteId={selectedRouteId}
           checkingPosition={checkingPosition}
           distanceToStartM={distanceToStartM}
-          proximityStartM={PROXIMITY_START_M}
+          proximityStartM={PROXIMITY_ARM_M}
           onStart={() => {
             void handleStart()
           }}
@@ -1792,6 +1886,8 @@ export default function RecordRoutePage() {
           void handleSave()
         }}
       />
-    </div>
+      </div>
+      </DashboardPageShell>
+    </MobileScreen>
   )
 }

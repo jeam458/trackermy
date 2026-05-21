@@ -25,14 +25,25 @@ const CARTO_DARK_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/
 
 const RIDER_MARKER_PX = 40
 
-function FitReplayBounds({ coords }: { coords: [number, number][] }) {
+function FitReplayBounds({
+  coords,
+  onReady,
+}: {
+  coords: [number, number][]
+  onReady?: () => void
+}) {
   const { map } = useMap()
+  const readySentRef = useRef(false)
   useEffect(() => {
     if (!map || coords.length < 2) return
     const b = new maplibregl.LngLatBounds(coords[0]!, coords[0]!)
     for (const c of coords) b.extend(c)
     map.fitBounds(b, { padding: 50, maxZoom: 16, duration: 0 })
-  }, [map, coords])
+    if (!readySentRef.current) {
+      readySentRef.current = true
+      onReady?.()
+    }
+  }, [map, coords, onReady])
   return null
 }
 
@@ -81,6 +92,8 @@ export interface AttemptReplayViewerProps {
   riderAvatarUrl?: string | null
   /** Nombre visible; si no hay foto, se muestra la inicial. */
   riderDisplayName?: string | null
+  /** Se dispara cuando el mapa terminó de montar y ajustar bounds. */
+  onReady?: () => void
 }
 
 export function AttemptReplayViewer({
@@ -89,6 +102,7 @@ export function AttemptReplayViewer({
   videoGpsOffsetMs,
   riderAvatarUrl,
   riderDisplayName,
+  onReady,
 }: AttemptReplayViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const riderWrapRef = useRef<HTMLDivElement | null>(null)
@@ -178,37 +192,34 @@ export function AttemptReplayViewer({
 
   const lastPetTickWallRef = useRef(0)
   const prevPlayingForPetTickRef = useRef(playing)
+  const publishCoachSyncTickRef = useRef<(playingNow: boolean) => void>(() => {})
+
+  publishCoachSyncTickRef.current = (playingNow: boolean) => {
+    const vert = computeReplayVerticalContext(points, tGpsMs, t0)
+    publishPetReplayTick({
+      speed_kmh: frame.speedKmh,
+      altitude_m: frame.altitudeM ?? null,
+      elapsed_sec: frame.elapsedSec,
+      playing: playingNow,
+      grade_pct_est: vert.grade_pct_est,
+      vertical_mode: vert.vertical_mode,
+      uphill_pedaling_likely: vert.uphill_pedaling_likely,
+    })
+  }
 
   useEffect(() => {
     const now = Date.now()
-    const vert = computeReplayVerticalContext(points, tGpsMs, t0)
     if (playing) {
-      if (now - lastPetTickWallRef.current < 400) return
+      if (now - lastPetTickWallRef.current < 110) return
       lastPetTickWallRef.current = now
-      publishPetReplayTick({
-        speed_kmh: frame.speedKmh,
-        altitude_m: frame.altitudeM ?? null,
-        elapsed_sec: frame.elapsedSec,
-        playing: true,
-        grade_pct_est: vert.grade_pct_est,
-        vertical_mode: vert.vertical_mode,
-        uphill_pedaling_likely: vert.uphill_pedaling_likely,
-      })
+      publishCoachSyncTickRef.current(true)
       prevPlayingForPetTickRef.current = true
       return
     }
     if (prevPlayingForPetTickRef.current) {
       prevPlayingForPetTickRef.current = false
       lastPetTickWallRef.current = now
-      publishPetReplayTick({
-        speed_kmh: frame.speedKmh,
-        altitude_m: frame.altitudeM ?? null,
-        elapsed_sec: frame.elapsedSec,
-        playing: false,
-        grade_pct_est: vert.grade_pct_est,
-        vertical_mode: vert.vertical_mode,
-        uphill_pedaling_likely: vert.uphill_pedaling_likely,
-      })
+      publishCoachSyncTickRef.current(false)
     }
   }, [playing, frame.speedKmh, frame.altitudeM, frame.elapsedSec, points, tGpsMs, t0])
 
@@ -241,6 +252,26 @@ export function AttemptReplayViewer({
     },
     [t0, gpsSpanSec]
   )
+
+  /** Mismo reloj que el mapa: tick de coach ~10/s en play (GPS o vídeo). */
+  useEffect(() => {
+    if (!playing) return
+    let raf = 0
+    const loop = () => {
+      const now = Date.now()
+      if (now - lastPetTickWallRef.current >= 95) {
+        lastPetTickWallRef.current = now
+        if (videoUrl) {
+          const v = videoRef.current
+          if (v && !v.paused) applyVideoTime(v.currentTime)
+        }
+        publishCoachSyncTickRef.current(true)
+      }
+      raf = requestAnimationFrame(loop)
+    }
+    raf = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(raf)
+  }, [playing, videoUrl, applyVideoTime])
 
   useEffect(() => {
     const vid = videoRef.current
@@ -385,7 +416,7 @@ export function AttemptReplayViewer({
           center={mapCenter}
           zoom={13}
         >
-          <FitReplayBounds coords={lineLngLat} />
+          <FitReplayBounds coords={lineLngLat} onReady={onReady} />
           <MapRoute id="replay-track" coordinates={lineLngLat} color="#e37845" width={4} opacity={0.88} />
           <MapControls position="bottom-right" showZoom showCompass showLocate={false} showFullscreen />
           <MapMarker

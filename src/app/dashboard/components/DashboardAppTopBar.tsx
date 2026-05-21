@@ -4,6 +4,11 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 import { DASHBOARD_COACH_HEADER_SLOT_ID } from '@/components/ui/DashboardRiderCore/types'
+import {
+  DASHBOARD_APP_TOP_BAR_SUBTITLE_CLASS,
+  DASHBOARD_APP_TOP_BAR_TITLE_CLASS,
+  DASHBOARD_APP_TOP_BAR_TITLE_COMPACT_CLASS,
+} from '@/app/dashboard/components/dashboardTypography'
 
 /** Slot donde `DashboardRiderCore` renderiza el coach compacto (misma id en toda la app). */
 export function DashboardCoachHeaderSlot() {
@@ -47,18 +52,17 @@ export const DASHBOARD_BOTTOM_NAV_SURFACE_CLASS =
   'gdh-app-chrome-surface gdh-app-chrome-edge-bottom'
 
 /** Shell sticky compartido entre pantallas del dashboard con cabecera propia (Descubrir, Mis rutas, etc.). */
+/** Cabecera fija dentro de `DashboardPageShell` (sin sticky; el scroll es solo el cuerpo). */
 export const DASHBOARD_APP_TOP_BAR_SHELL_CLASS = cn(
-  'sticky top-0 z-40',
+  'z-40 w-full shrink-0',
   DASHBOARD_APP_TOP_BAR_SURFACE_CLASS,
 )
 
-/** Misma tipografía de título que Descubrir (cabecera centrada). */
-export const DASHBOARD_APP_TOP_BAR_TITLE_CLASS =
-  'text-[1.7rem] font-extrabold leading-none tracking-tight text-white'
-
-/** Título más pequeño cuando el centro comparte fila con coach / acciones (p. ej. ficha de ruta). */
-export const DASHBOARD_APP_TOP_BAR_TITLE_COMPACT_CLASS =
-  'line-clamp-2 text-[1.05rem] font-bold leading-snug tracking-tight text-white sm:text-[1.2rem]'
+export {
+  DASHBOARD_APP_TOP_BAR_TITLE_CLASS,
+  DASHBOARD_APP_TOP_BAR_TITLE_COMPACT_CLASS,
+  DASHBOARD_APP_TOP_BAR_SUBTITLE_CLASS,
+} from '@/app/dashboard/components/dashboardTypography'
 
 /**
  * Botón icono en cabecera (menú, buscar, cerrar, volver): padding y hover alineados con Descubrir.
@@ -82,10 +86,10 @@ export function DashboardAppTopBarHeading({
       : DASHBOARD_APP_TOP_BAR_TITLE_CLASS
 
   return (
-    <div className="min-w-0 px-1 text-center">
+    <div className="min-w-0 max-w-full px-0.5 text-center">
       <h1 className={titleClass}>{title}</h1>
       {subtitle != null && subtitle !== false ? (
-        <div className="mt-1 space-y-0.5 text-xs leading-snug text-slate-400 sm:text-sm">{subtitle}</div>
+        <div className={cn('mt-0.5', DASHBOARD_APP_TOP_BAR_SUBTITLE_CLASS)}>{subtitle}</div>
       ) : null}
     </div>
   )
@@ -124,15 +128,15 @@ export function DashboardAppTopBarInner({
   return (
     <div
       className={cn(
-        'mx-auto px-3 pb-2 pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))]',
+        'mx-auto px-3 pb-1.5 pt-[max(0.5rem,calc(env(safe-area-inset-top)+0.2rem))]',
         mw,
         innerClassName,
       )}
     >
       <div className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,auto)] items-center gap-2">
-        <div className="flex min-h-[2.75rem] min-w-0 items-center justify-self-start">{leading}</div>
+        <div className="flex min-h-[2.25rem] min-w-0 items-center justify-self-start">{leading}</div>
         <div className="min-w-0 justify-self-center px-1 text-center">{center}</div>
-        <div className="flex min-h-[2.75rem] min-w-0 items-center justify-self-end">{trailing}</div>
+        <div className="flex min-h-[2.25rem] min-w-0 items-center justify-self-end">{trailing}</div>
       </div>
       {children ? <div className="mt-2">{children}</div> : null}
     </div>

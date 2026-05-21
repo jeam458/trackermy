@@ -23,11 +23,29 @@ import {
   snapToPath,
 } from '@/lib/pathMapMatch'
 import { GpsKalman2DLive } from '@/lib/gpsKalmanLive'
+import { snapGpsToPolylineIfClose } from '@/lib/gpsPositionSnap'
+import {
+  referencePathToHmmSegments,
+  snapWindowToReferenceHmm,
+} from '@/lib/liveRouteHmmSnap'
+import { logGpsSnapDiagnostic } from '@/lib/gpsSnapDiagnostics'
+import type { HmmSegment } from '@/lib/mapMatchHmm'
 import { DEFAULT_GPS_FILTER_CONFIG } from '@/core/domain/GPSTrack'
 import {
   computeFinishApproachMs,
+  computeStartGateOffsets,
+  extrapolateStartCrossingFromInsideEpochMs,
+  interpolateGateCrossingEpochMs,
+  estimateFinishCrossingEpochMs,
+  type GateTimingPoint,
   type RouteAttemptGateTiming,
 } from '@/lib/routeAttemptGateTiming'
+import { ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH } from '@/lib/routeAttemptConstants'
+import {
+  createOffRouteTracker,
+  effectiveGateRadiusM,
+  type OffRouteTracker,
+} from '@/lib/routeAttemptValidation'
 import type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig } from './types'
 import { DEFAULT_OPTIONS } from './defaults'
 import { calculateSpeed, mergeClosingFix } from './utils'
@@ -58,6 +76,7 @@ export function useGPSRecorder(
   const [distanceMetersToEnd, setDistanceMetersToEnd] = useState<number | null>(null)
   const [routeAttemptGateTiming, setRouteAttemptGateTiming] =
     useState<RouteAttemptGateTiming | null>(null)
+  const [startGateCrossed, setStartGateCrossed] = useState(false)
 
   const watchIdRef = useRef<number | null>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
@@ -102,6 +121,12 @@ export function useGPSRecorder(
   const elapsedWallDisplayRef = useRef(0)
   const routeGateCumRef = useRef<number[]>([])
   const routeGatePathRef = useRef<MapPathNode[]>([])
+  const routeGateSegmentsRef = useRef<HmmSegment[]>([])
+  const liveHmmBufferRef = useRef<Array<{ latitude: number; longitude: number }>>([])
+  const offRouteTrackerRef = useRef<OffRouteTracker>(createOffRouteTracker())
+  const prevStartGateSampleRef = useRef<
+    (GateTimingPoint & { distM: number; timestamp: Date }) | null
+  >(null)
   /** Distancia a la meta en el fix anterior (solo intento con ruta). */
   const prevDistanceToEndMRef = useRef<number | null>(null)
   /** Evita disparar dos veces el auto-stop al cruzar el radio de meta. */
@@ -120,10 +145,13 @@ export function useGPSRecorder(
       }))
       routeGatePathRef.current = norm
       routeGateCumRef.current = cumulativeMeters(norm)
+      routeGateSegmentsRef.current = referencePathToHmmSegments(norm)
     } else {
       routeGatePathRef.current = []
       routeGateCumRef.current = []
+      routeGateSegmentsRef.current = []
     }
+    liveHmmBufferRef.current = []
   }, [opts.routeAttemptGates])
 
   useEffect(() => {
@@ -242,6 +270,7 @@ export function useGPSRecorder(
 
       const gates = routeGatesRef.current
       if (gates && awaitingStartGateRef.current) {
+        const radiusM = effectiveGateRadiusM(accuracy, gates.startEndRadiusM)
         const dS = haversineMeters(
           latitude,
           longitude,
@@ -253,25 +282,59 @@ export function useGPSRecorder(
           haversineMeters(latitude, longitude, gates.endLat, gates.endLng)
         )
         setCurrentAccuracy(accuracy ?? null)
-        if (dS > gates.startEndRadiusM) {
+
+        const derivedMpsEarly =
+          lastRawAcceptedRef.current && timestamp
+            ? calculateSpeed(lastRawAcceptedRef.current, {
+                latitude,
+                longitude,
+                timestamp,
+              })
+            : null
+        const speedEarly = mergeSpeedReadingsMps(derivedMpsEarly, deviceSpeedMps ?? null)
+
+        const sample: GateTimingPoint & { distM: number } = {
+          latitude,
+          longitude,
+          timestamp,
+          distM: dS,
+          speed: speedEarly ?? undefined,
+        }
+        const prev = prevStartGateSampleRef.current
+        let crossingEpochMs: number | null = null
+        if (prev && prev.distM > radiusM && dS <= radiusM) {
+          crossingEpochMs = interpolateGateCrossingEpochMs(
+            {
+              latitude: prev.latitude,
+              longitude: prev.longitude,
+              timestamp: prev.timestamp,
+              distM: prev.distM,
+              speed: prev.speed ?? undefined,
+            },
+            sample,
+            radiusM
+          )
+        } else if (!prev && dS <= radiusM) {
+          crossingEpochMs = extrapolateStartCrossingFromInsideEpochMs(sample, radiusM)
+        }
+        prevStartGateSampleRef.current = { ...sample, timestamp }
+
+        if (crossingEpochMs == null) {
           return
         }
+
         awaitingStartGateRef.current = false
         setAwaitingStartGate(false)
-        const armed = recordingArmedWallMsRef.current
-        if (armed != null) {
-          const startOffsetWallMs = Date.now() - armed
-          const startOffsetGpsMs = timestamp.getTime() - armed
-          setRouteAttemptGateTiming({
-            startOffsetWallMs,
-            startOffsetGpsMs,
-            finishApproachMs: null,
-          })
-        }
-        const nowMs = Date.now()
-        elapsedAnchorEpochMsRef.current = nowMs
+        const armed = recordingArmedWallMsRef.current ?? crossingEpochMs
+        const offsets = computeStartGateOffsets(armed, crossingEpochMs)
+        setRouteAttemptGateTiming({
+          ...offsets,
+          finishApproachMs: null,
+        })
+        setStartGateCrossed(true)
+        elapsedAnchorEpochMsRef.current = crossingEpochMs
         elapsedWallDisplayRef.current = 0
-        setStartTime(new Date(nowMs))
+        setStartTime(new Date(crossingEpochMs))
         setElapsedTime(0)
         startElapseTimer()
       } else if (gates) {
@@ -341,13 +404,77 @@ export function useGPSRecorder(
         return
       }
 
-      const outPoint: MapPoint =
+      const rawLat = point.latitude
+      const rawLng = point.longitude
+
+      let outPoint: MapPoint =
         opts.liveKalmanEnabled
           ? {
               ...point,
-              ...liveKalmanRef.current.step(point.latitude, point.longitude),
+              ...liveKalmanRef.current.step(
+                point.latitude,
+                point.longitude,
+                opts.kalmanAccuracyWeighted ? accuracy : undefined
+              ),
             }
           : point
+
+      let snapMethod: 'none' | 'polyline' | 'hmm' = 'none'
+      const gPathSnap = routeGatePathRef.current
+      const liveSnapMax = opts.liveReferenceSnapMaxM
+      const segments = routeGateSegmentsRef.current
+
+      if (
+        routeGatesRef.current &&
+        opts.liveReferenceHmmEnabled &&
+        segments.length >= 1
+      ) {
+        const buf = liveHmmBufferRef.current
+        buf.push({ latitude: outPoint.latitude, longitude: outPoint.longitude })
+        const win = Math.max(3, opts.liveReferenceHmmWindow)
+        while (buf.length > win) buf.shift()
+        if (buf.length >= 3) {
+          const hmm = snapWindowToReferenceHmm(buf, segments, liveSnapMax)
+          if (hmm && !hmm.offRoute) {
+            outPoint = {
+              ...outPoint,
+              latitude: hmm.latitude,
+              longitude: hmm.longitude,
+            }
+            snapMethod = 'hmm'
+          }
+        }
+      }
+
+      if (snapMethod === 'none' && routeGatesRef.current && gPathSnap.length >= 2 && liveSnapMax > 0) {
+        const snapped = snapGpsToPolylineIfClose(
+          outPoint.latitude,
+          outPoint.longitude,
+          gPathSnap,
+          liveSnapMax
+        )
+        if (snapped.snapped) {
+          outPoint = {
+            ...outPoint,
+            latitude: snapped.latitude,
+            longitude: snapped.longitude,
+          }
+          snapMethod = 'polyline'
+        }
+      }
+
+      if (routeGatesRef.current && process.env.NODE_ENV === 'development') {
+        logGpsSnapDiagnostic({
+          phase: 'live-record',
+          rawLat,
+          rawLng,
+          outLat: outPoint.latitude,
+          outLng: outPoint.longitude,
+          snapped: snapMethod !== 'none',
+          method: snapMethod,
+          accuracyM: accuracy,
+        })
+      }
 
       lastRawAcceptedRef.current = { ...point }
 
@@ -375,11 +502,12 @@ export function useGPSRecorder(
         gCum.length === gPath.length
       ) {
         const gSnap = snapToPath(point.latitude, point.longitude, gPath, gCum)
-        if (
-          gSnap &&
-          gSnap.distanceToPathM > routeGatesRef.current.maxOffRouteM
-        ) {
-          setRouteAttemptOffRoute(true)
+        if (gSnap) {
+          const { offRoute } = offRouteTrackerRef.current.push(
+            gSnap.distanceToPathM,
+            accuracy
+          )
+          if (offRoute) setRouteAttemptOffRoute(true)
         }
       }
 
@@ -412,11 +540,15 @@ export function useGPSRecorder(
           }
         }
 
+        const finishRadius = effectiveGateRadiusM(accuracy, gActive.startEndRadiusM)
         const enteredFinish =
           prevD != null &&
-          prevD > gActive.startEndRadiusM &&
-          dEnd <= gActive.startEndRadiusM
-        if (enteredFinish && pathProgress >= 0.88) {
+          prevD > finishRadius &&
+          dEnd <= finishRadius
+        if (
+          enteredFinish &&
+          pathProgress >= ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH
+        ) {
           finishAutoStopDoneRef.current = true
           queueMicrotask(() => {
             void stopRecordingRef.current?.()
@@ -571,6 +703,9 @@ export function useGPSRecorder(
       awaitingStartGateRef.current = true
       setAwaitingStartGate(true)
       setRouteAttemptOffRoute(false)
+      setStartGateCrossed(false)
+      offRouteTrackerRef.current.reset()
+      prevStartGateSampleRef.current = null
       setDistanceMetersToStart(null)
       setDistanceMetersToEnd(null)
       setStartTime(null)
@@ -589,6 +724,9 @@ export function useGPSRecorder(
     lastPointRef.current = null
     lastRawAcceptedRef.current = null
     liveKalmanRef.current.reset()
+    liveHmmBufferRef.current = []
+    offRouteTrackerRef.current.reset()
+    prevStartGateSampleRef.current = null
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
     arclengthAlongRefMRef.current = 0
@@ -600,6 +738,7 @@ export function useGPSRecorder(
     setMaxSessionSpeedMps(null)
     prevDistanceToEndMRef.current = null
     finishAutoStopDoneRef.current = false
+    setStartGateCrossed(false)
 
     if (Capacitor.isNativePlatform()) {
       if (!nativeGpsRef.current) nativeGpsRef.current = new GPSTrackingService()
@@ -669,69 +808,50 @@ export function useGPSRecorder(
       }
       elapsedAnchorEpochMsRef.current = null
 
-      const assertRouteAttemptStopValid = (pts: MapPoint[]) => {
+      const applyFinishGateTiming = (pts: MapPoint[]) => {
         const g = routeGatesRef.current
-        if (!g) return
-        if (awaitingStartGateRef.current) {
-          throw new Error(
-            'No alcanzaste el punto de salida. Acércate a la partida (radio permitido) para que comience el cronómetro y el registro de puntos.'
-          )
-        }
-        if (pts.length < 1) {
-          throw new Error('No hay recorrido grabado.')
-        }
-        const last = pts[pts.length - 1]!
-        const dEnd = haversineMeters(
-          last.latitude,
-          last.longitude,
-          g.endLat,
-          g.endLng
+        if (!g || pts.length < 1) return
+        const finishRadius = effectiveGateRadiusM(
+          pts[pts.length - 1]!.accuracy,
+          g.startEndRadiusM
         )
-        if (dEnd > g.startEndRadiusM) {
-          throw new Error(
-            `Debes detener en el punto de llegada (a menos de ${g.startEndRadiusM} m). Distancia a la meta: ${Math.round(
-              dEnd
-            )} m.`
-          )
-        }
+        const gatePts = pts.map((p) => ({
+          latitude: p.latitude,
+          longitude: p.longitude,
+          timestamp: p.timestamp,
+          speed: p.speed,
+          distM: haversineMeters(p.latitude, p.longitude, g.endLat, g.endLng),
+        }))
+        const fa = computeFinishApproachMs(gatePts, g.endLat, g.endLng, finishRadius)
+        const finishCrossingEpochMs =
+          estimateFinishCrossingEpochMs(gatePts, g.endLat, g.endLng, finishRadius) ??
+          undefined
+        setRouteAttemptGateTiming((prev) =>
+          prev
+            ? { ...prev, finishApproachMs: fa, finishCrossingEpochMs }
+            : {
+                startOffsetWallMs: 0,
+                startOffsetGpsMs: 0,
+                finishApproachMs: fa,
+                finishCrossingEpochMs,
+              }
+        )
       }
 
       if (!flushLastFix) {
         setIsRecording(false)
         stoppingRef.current = false
-        if (skipRouteAttemptValidation) {
-          setAwaitingStartGate(false)
-          awaitingStartGateRef.current = false
-        }
+        setAwaitingStartGate(false)
+        awaitingStartGateRef.current = false
         const out = pointsRef.current
-        if (!skipRouteAttemptValidation) {
-          try {
-            assertRouteAttemptStopValid(out)
-            const g = routeGatesRef.current
-            if (g) {
-              const fa = computeFinishApproachMs(
-                out,
-                g.endLat,
-                g.endLng,
-                g.startEndRadiusM
-              )
-              setRouteAttemptGateTiming((prev) =>
-                prev
-                  ? { ...prev, finishApproachMs: fa }
-                  : {
-                      startOffsetWallMs: 0,
-                      startOffsetGpsMs: 0,
-                      finishApproachMs: fa,
-                    }
-              )
-            }
-          } catch (e) {
-            setAwaitingStartGate(false)
-            awaitingStartGateRef.current = false
-            return Promise.reject(e)
-          }
+        if (!skipRouteAttemptValidation && out.length > 0) {
+          applyFinishGateTiming(out)
         }
-        return Promise.resolve([...out])
+        const delivered = [...out]
+        if (!skipRouteAttemptValidation && delivered.length > 0) {
+          opts.onRecordingStopped?.(delivered)
+        }
+        return Promise.resolve(delivered)
       }
 
       return fetchOneShotFix().then((fix) => {
@@ -747,35 +867,16 @@ export function useGPSRecorder(
         stoppingRef.current = false
         setAwaitingStartGate(false)
         awaitingStartGateRef.current = false
-        if (!skipRouteAttemptValidation) {
-          try {
-            assertRouteAttemptStopValid(next)
-            const g = routeGatesRef.current
-            if (g) {
-              const fa = computeFinishApproachMs(
-                next,
-                g.endLat,
-                g.endLng,
-                g.startEndRadiusM
-              )
-              setRouteAttemptGateTiming((prev) =>
-                prev
-                  ? { ...prev, finishApproachMs: fa }
-                  : {
-                      startOffsetWallMs: 0,
-                      startOffsetGpsMs: 0,
-                      finishApproachMs: fa,
-                    }
-              )
-            }
-          } catch (e) {
-            return Promise.reject(e)
-          }
+        if (!skipRouteAttemptValidation && next.length > 0) {
+          applyFinishGateTiming(next)
+        }
+        if (!skipRouteAttemptValidation && next.length > 0) {
+          opts.onRecordingStopped?.(next)
         }
         return next
       })
     },
-    [fetchOneShotFix, mergeClosingFix]
+    [fetchOneShotFix, mergeClosingFix, opts.onRecordingStopped]
   )
 
   useEffect(() => {
@@ -877,6 +978,8 @@ export function useGPSRecorder(
     lastPointRef.current = null
     lastRawAcceptedRef.current = null
     liveKalmanRef.current.reset()
+    liveHmmBufferRef.current = []
+    offRouteTrackerRef.current.reset()
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
     arclengthAlongRefMRef.current = 0
@@ -944,6 +1047,7 @@ export function useGPSRecorder(
     distanceMetersToStart,
     distanceMetersToEnd,
     routeAttemptGateTiming,
+    startGateCrossed,
     startRecording,
     stopRecording,
     pauseRecording,

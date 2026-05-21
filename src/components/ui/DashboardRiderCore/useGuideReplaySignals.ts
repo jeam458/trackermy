@@ -14,80 +14,119 @@ import {
   publishGuidePetMood,
 } from '@/lib/pet/guidePetBridge'
 import type { GuideContext, GuideGpsHint, GuideSessionReplaySignal, GuideUiEvent } from '@/lib/guide-ai/types'
-import { generateGuideReactionWithLightLlm } from '@/lib/guide-ai/lightweightGuideLlm'
-import {
-  appendGuideCoachTurnMemory,
-  coachTurnMemoryForPrompt,
-  type GuideCoachTurnMemoryEntry,
-} from '@/lib/guide-ai/guideCoachTurnMemory'
-import { buildGuideInteractionSessionHint } from '@/lib/guide-ai/guideSessionHint'
+import { appendGuideCoachTurnMemory, type GuideCoachTurnMemoryEntry } from '@/lib/guide-ai/guideCoachTurnMemory'
 import { buildAffectiveAugmentForLlm } from './helpers'
 import type { GuideWorldStateController } from '@/lib/affective'
 import { mapReactionMoodToToastType } from '@/lib/guide-ai/guideDashboardReactiveTurn'
 import type { RiderGuidePayload } from '@/lib/riderGuide'
-import type { SupabaseGuideDataProvider } from '@/lib/guide-ai/providers/SupabaseGuideDataProvider'
-import type { McpSupabaseGuideProvider } from '@/lib/guide-ai/providers/McpSupabaseGuideProvider'
+import { getReplaySegmentPlan } from '@/lib/replay/replaySegmentPlanClient'
+import { buildReplayLiveCoachMessage, inferReplayMicroZone } from '@/lib/guide-ai/replayLiveCoach'
 import {
-  isGuideCoachSpeechBusy,
-  waitForGuideCoachSpeechEnd,
-} from '@/lib/voice/guideCoachSpeech'
-import { getGuideTtsEnabled } from '@/lib/voice/guideTtsPref'
-
-type Provider = SupabaseGuideDataProvider | McpSupabaseGuideProvider
-
-/** Tramos narrados por tiempo de pista (~20 s): entre tramos se acumula telemetría sin WebLLM. */
-const REPLAY_COACH_SEGMENT_SEC = 20
+  replayCoachSyncFromTick,
+  replaySegmentBoundaryCrossed,
+  replaySegmentIndexAtSync,
+  replaySignalFromSync,
+  type ReplayCoachSyncInput,
+} from '@/lib/guide-ai/replayCoachSync'
 
 interface UseGuideReplaySignalsParams {
   pathname: string
   userId: string | null
-  provider: Provider
-  approxGeo: { lat: number; lng: number } | null
   contextualRouteId: string | null
   contextualAttemptId: string | null
   petClientHints: { gpsHint: GuideGpsHint; networkOnline: boolean | null }
-  runLlmReaction: <T>(fn: () => Promise<T>) => Promise<T>
   setExternalEvent: Dispatch<SetStateAction<RiderGuidePayload | null>>
   setMessageVisible: Dispatch<SetStateAction<boolean>>
   pageGuideContextRef: MutableRefObject<GuideContext | null>
   affectiveWorldRef: MutableRefObject<GuideWorldStateController>
   lastSpokenAtRef: MutableRefObject<number>
   spokenTitlesRef: MutableRefObject<string[]>
-  viewEnteredAtRef: MutableRefObject<number>
-  /** Metadata de auth ya obtenida en layout; evita `getUser` extra en cada getContext. */
-  coachAuthMetadataRef: MutableRefObject<Record<string, unknown> | null>
   coachTurnMemoryRef: MutableRefObject<GuideCoachTurnMemoryEntry[]>
+}
+
+const REPLAY_COACH_FALLBACK_SEC = 18
+const REPLAY_MICRO_ZONE_INTERVAL_SEC = 8
+
+function mergeCtxFromPage(
+  snap: GuideContext | null,
+  petClientHints: { gpsHint: GuideGpsHint; networkOnline: boolean | null }
+): GuideContext | null {
+  if (!snap) return null
+  return {
+    ...snap,
+    gpsHint: petClientHints.gpsHint,
+    networkOnline: petClientHints.networkOnline,
+  }
+}
+
+function pushReplayCoachMessage(
+  params: Pick<
+    UseGuideReplaySignalsParams,
+    'setExternalEvent' | 'setMessageVisible' | 'lastSpokenAtRef' | 'spokenTitlesRef' | 'coachTurnMemoryRef'
+  >,
+  msg: ReturnType<typeof buildReplayLiveCoachMessage>,
+  label: string
+) {
+  if (!msg) return
+  const dedupeKey = `${label}:${Math.floor(msg.syncElapsedSec * 10)}:${msg.title.toLowerCase()}`
+  if (params.spokenTitlesRef.current.includes(dedupeKey)) return
+  params.spokenTitlesRef.current = [...params.spokenTitlesRef.current.slice(-11), dedupeKey]
+  params.lastSpokenAtRef.current = Date.now()
+  params.setExternalEvent({
+    mood: msg.mood,
+    title: msg.title,
+    subtitle: msg.subtitle,
+    duration: msg.duration,
+    source: 'navigation',
+    toastType: mapReactionMoodToToastType(msg.mood),
+  })
+  appendGuideCoachTurnMemory(params.coachTurnMemoryRef, {
+    trigger: 'data-refresh',
+    label,
+    coachTitle: msg.title,
+    coachSubtitleSnippet: msg.subtitle.slice(0, 200),
+  })
+  params.setMessageVisible(true)
+}
+
+function appendSyncSignal(
+  signals: GuideSessionReplaySignal[],
+  sync: ReplayCoachSyncInput
+): GuideSessionReplaySignal[] {
+  const entry = replaySignalFromSync(sync)
+  const last = signals[signals.length - 1]
+  if (last?.action === 'tick') {
+    return [...signals.slice(0, -1), entry].slice(-14)
+  }
+  return [...signals, entry].slice(-14)
 }
 
 export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
   const {
     pathname,
     userId,
-    provider,
-    approxGeo,
     contextualRouteId,
     contextualAttemptId,
     petClientHints,
-    runLlmReaction,
     setExternalEvent,
     setMessageVisible,
     pageGuideContextRef,
     affectiveWorldRef,
     lastSpokenAtRef,
     spokenTitlesRef,
-    viewEnteredAtRef,
-    coachAuthMetadataRef,
     coachTurnMemoryRef,
   } = params
 
   const sessionReplaySignalsRef = useRef<GuideSessionReplaySignal[]>([])
   const replayStructuralAtRef = useRef(0)
-  const lastReplayLlmAtRef = useRef(0)
-  const replayCoachInFlightRef = useRef(false)
-  const lastReplayCoachSegmentBucketRef = useRef(-1)
+  const lastReplayCoachSegmentIndexRef = useRef(-1)
+  const lastMicroZoneRef = useRef<ReturnType<typeof inferReplayMicroZone> | null>(null)
+  const lastMicroZoneAtSecRef = useRef(-1)
 
   useEffect(() => {
-    lastReplayCoachSegmentBucketRef.current = -1
+    lastReplayCoachSegmentIndexRef.current = -1
+    lastMicroZoneRef.current = null
+    lastMicroZoneAtSecRef.current = -1
     sessionReplaySignalsRef.current = []
   }, [pathname, contextualRouteId, contextualAttemptId])
 
@@ -106,7 +145,7 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
         altitude_m: raw.altitude_m,
         at: Date.now(),
       }
-      sessionReplaySignalsRef.current = [...sessionReplaySignalsRef.current, entry].slice(-12)
+      sessionReplaySignalsRef.current = [...sessionReplaySignalsRef.current, entry].slice(-14)
       affectiveWorldRef.current.ingestReplayStructuralTail(sessionReplaySignalsRef.current)
       if (raw.action === 'play' || raw.action === 'pause' || raw.action === 'seek') {
         affectiveWorldRef.current.ingestAppTrigger(`replay.user.${raw.action}`, {
@@ -116,8 +155,16 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
       replayStructuralAtRef.current = Date.now()
 
       if (raw.action === 'seek') {
-        const b = Math.floor(raw.elapsed_sec / REPLAY_COACH_SEGMENT_SEC)
-        lastReplayCoachSegmentBucketRef.current = Math.max(-1, b - 1)
+        const plan = contextualAttemptId ? getReplaySegmentPlan(contextualAttemptId) : null
+        if (plan) {
+          const idx = replaySegmentIndexAtSync(plan, raw.elapsed_sec)
+          lastReplayCoachSegmentIndexRef.current = Math.max(-1, idx - 1)
+        } else {
+          const b = Math.floor(raw.elapsed_sec / REPLAY_COACH_FALLBACK_SEC)
+          lastReplayCoachSegmentIndexRef.current = Math.max(-1, b - 1)
+        }
+        lastMicroZoneRef.current = null
+        lastMicroZoneAtSecRef.current = raw.elapsed_sec
       }
 
       publishGuidePetMood({
@@ -129,86 +176,27 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
         ),
       })
 
-      if (Date.now() - lastReplayLlmAtRef.current < 850) return
-      lastReplayLlmAtRef.current = Date.now()
+      if (raw.action !== 'play') return
 
-      void (async () => {
-        try {
-          if (getGuideTtsEnabled()) await waitForGuideCoachSpeechEnd()
-          const snap = pageGuideContextRef.current
-          const sameSession =
-            snap &&
-            snap.pathname === pathname &&
-            (snap.routeId ?? null) === (contextualRouteId ?? null) &&
-            (snap.attemptId ?? null) === (contextualAttemptId ?? null)
-          let ctx: GuideContext
-          if (sameSession && snap) {
-            ctx = {
-              ...snap,
-              gpsHint: petClientHints.gpsHint,
-              networkOnline: petClientHints.networkOnline,
-            } as GuideContext
-            pageGuideContextRef.current = ctx
-          } else {
-            ctx = (await provider.getContext({
-              pathname,
-              userId,
-              geo: approxGeo ?? undefined,
-              routeId: contextualRouteId,
-              attemptId: contextualAttemptId || undefined,
-              clientHints: petClientHints,
-              ...(coachAuthMetadataRef.current != null ? { authMetadata: coachAuthMetadataRef.current } : {}),
-            })) as GuideContext
-            pageGuideContextRef.current = ctx
-          }
-          const trace = [...sessionReplaySignalsRef.current]
-          const replayEvent: GuideUiEvent = {
-            type: 'click',
-            pathname,
-            label: `replay:${raw.action}`,
-            timestamp: Date.now(),
-          }
-          affectiveWorldRef.current.ingestAppTrigger('coach.replay_context_llm', {
-            replay_action: raw.action,
-          })
-          const reaction = await runLlmReaction(() =>
-            generateGuideReactionWithLightLlm({
-              context: ctx,
-              event: replayEvent,
-              executeMcpTools: false,
-              sessionReplaySignals: trace,
-              affectiveAugment: buildAffectiveAugmentForLlm(affectiveWorldRef.current, ctx),
-              sessionHint: buildGuideInteractionSessionHint({
-                viewEnteredAtMs: viewEnteredAtRef.current,
-                recentCoachTitlesLower: spokenTitlesRef.current,
-                lastTriggerType: 'click',
-              }),
-              coachTurnMemory: coachTurnMemoryForPrompt(coachTurnMemoryRef),
-            }),
-          )
-          setExternalEvent({
-            mood: reaction.mood,
-            title: reaction.title,
-            subtitle: reaction.subtitle,
-            duration: reaction.duration,
-            source: 'manual',
-          })
-          appendGuideCoachTurnMemory(coachTurnMemoryRef, {
-            trigger: replayEvent.type,
-            label: replayEvent.label,
-            coachTitle: reaction.title,
-            coachSubtitleSnippet: reaction.subtitle.slice(0, 200),
-          })
-          lastSpokenAtRef.current = Date.now()
-          spokenTitlesRef.current = [
-            ...spokenTitlesRef.current.slice(-5),
-            reaction.title.trim().toLowerCase(),
-          ]
-          setMessageVisible(true)
-        } catch {
-          // noop
-        }
-      })()
+      const ctx = mergeCtxFromPage(pageGuideContextRef.current, petClientHints)
+      if (!ctx) return
+      const plan = contextualAttemptId ? getReplaySegmentPlan(contextualAttemptId) : null
+      const sync: ReplayCoachSyncInput = {
+        elapsedSec: raw.elapsed_sec,
+        speedKmh: raw.speed_kmh,
+        altitudeM: raw.altitude_m,
+        gradePctEst: null,
+        verticalMode: null,
+        uphillPedalingLikely: false,
+        playing: true,
+      }
+      sessionReplaySignalsRef.current = appendSyncSignal(sessionReplaySignalsRef.current, sync)
+      const msg = buildReplayLiveCoachMessage(ctx, sync, plan, { forceSegmentIntro: true })
+      pushReplayCoachMessage(
+        { setExternalEvent, setMessageVisible, lastSpokenAtRef, spokenTitlesRef, coachTurnMemoryRef },
+        msg,
+        'replay:play_intro'
+      )
     }
 
     window.addEventListener(GUARDDH_GUIDE_REPLAY_EVENT, onReplay as EventListener)
@@ -216,12 +204,15 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
   }, [
     pathname,
     userId,
-    provider,
-    approxGeo,
     contextualRouteId,
     contextualAttemptId,
     petClientHints,
-    runLlmReaction,
+    setExternalEvent,
+    setMessageVisible,
+    affectiveWorldRef,
+    lastSpokenAtRef,
+    spokenTitlesRef,
+    coachTurnMemoryRef,
   ])
 
   useEffect(() => {
@@ -230,6 +221,8 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
       if (!raw) return
       if (!(pathname || '').includes('/dashboard/routes/attempt-replay')) return
       if (!userId) return
+
+      const sync = replayCoachSyncFromTick(raw)
       publishGuidePetMood({
         petMood: inferPetMoodFromReplayLive(raw.playing, raw.speed_kmh, raw.altitude_m, {
           vertical_mode: raw.vertical_mode ?? null,
@@ -237,164 +230,87 @@ export function useGuideReplaySignals(params: UseGuideReplaySignalsParams) {
         }),
       })
 
-      if (
-        raw.playing &&
-        typeof raw.elapsed_sec === 'number' &&
-        Number.isFinite(raw.elapsed_sec)
-      ) {
-        const entry: GuideSessionReplaySignal = {
-          kind: 'replay_signal',
-          action: 'tick',
-          elapsed_sec: raw.elapsed_sec,
-          speed_kmh: raw.speed_kmh,
-          altitude_m: raw.altitude_m,
-          at: Date.now(),
-          grade_pct_est: raw.grade_pct_est ?? null,
-          vertical_mode: raw.vertical_mode ?? null,
-          uphill_pedaling_likely: raw.uphill_pedaling_likely ?? null,
-        }
-        const sigs = sessionReplaySignalsRef.current
-        const lastSig = sigs[sigs.length - 1]
-        sessionReplaySignalsRef.current =
-          lastSig?.action === 'tick'
-            ? [...sigs.slice(0, -1), entry].slice(-12)
-            : [...sigs, entry].slice(-12)
-      }
-      if (typeof raw.elapsed_sec === 'number' && Number.isFinite(raw.elapsed_sec)) {
+      if (raw.playing) {
+        sessionReplaySignalsRef.current = appendSyncSignal(sessionReplaySignalsRef.current, sync)
         affectiveWorldRef.current.ingestReplayTick(raw)
       }
 
       if (!raw.playing) return
-      if (
-        typeof raw.elapsed_sec !== 'number' ||
-        !Number.isFinite(raw.elapsed_sec) ||
-        raw.elapsed_sec < 5
-      )
-        return
+      if (!Number.isFinite(sync.elapsedSec) || sync.elapsedSec < 2) return
       if (typeof document !== 'undefined' && document.hidden) return
-      if (replayCoachInFlightRef.current) return
-      if (getGuideTtsEnabled() && isGuideCoachSpeechBusy()) return
 
-      const segmentBucket = Math.floor(raw.elapsed_sec / REPLAY_COACH_SEGMENT_SEC)
-      if (segmentBucket <= lastReplayCoachSegmentBucketRef.current) return
+      const ctx = mergeCtxFromPage(pageGuideContextRef.current, petClientHints)
+      if (!ctx) return
 
-      replayCoachInFlightRef.current = true
-      const bucketCaptured = segmentBucket
+      const plan = contextualAttemptId ? getReplaySegmentPlan(contextualAttemptId) : null
 
-      void (async () => {
-        try {
-          if (getGuideTtsEnabled()) await waitForGuideCoachSpeechEnd()
-
-          const tail = sessionReplaySignalsRef.current.at(-1)
-          if (
-            !tail ||
-            tail.action !== 'tick' ||
-            typeof tail.elapsed_sec !== 'number' ||
-            !Number.isFinite(tail.elapsed_sec)
+      if (plan) {
+        const { crossed, segmentIndex } = replaySegmentBoundaryCrossed(
+          plan,
+          sync.elapsedSec,
+          lastReplayCoachSegmentIndexRef.current
+        )
+        if (crossed) {
+          lastReplayCoachSegmentIndexRef.current = segmentIndex
+          const msg = buildReplayLiveCoachMessage(ctx, sync, plan)
+          pushReplayCoachMessage(
+            { setExternalEvent, setMessageVisible, lastSpokenAtRef, spokenTitlesRef, coachTurnMemoryRef },
+            msg,
+            `replay:segment:${segmentIndex}`
           )
-            return
-          const tailBucket = Math.floor(tail.elapsed_sec / REPLAY_COACH_SEGMENT_SEC)
-          if (tailBucket < bucketCaptured) {
-            lastReplayCoachSegmentBucketRef.current = tailBucket
-            return
-          }
-
-          const snap = pageGuideContextRef.current
-          const sameSession =
-            snap &&
-            snap.pathname === pathname &&
-            (snap.routeId ?? null) === (contextualRouteId ?? null) &&
-            (snap.attemptId ?? null) === (contextualAttemptId ?? null)
-          let ctx: GuideContext
-          if (sameSession && snap) {
-            ctx = {
-              ...snap,
-              gpsHint: petClientHints.gpsHint,
-              networkOnline: petClientHints.networkOnline,
-            } as GuideContext
-            pageGuideContextRef.current = ctx
-          } else {
-            ctx = (await provider.getContext({
-              pathname,
-              userId,
-              geo: approxGeo ?? undefined,
-              routeId: contextualRouteId,
-              attemptId: contextualAttemptId || undefined,
-              clientHints: petClientHints,
-              ...(coachAuthMetadataRef.current != null ? { authMetadata: coachAuthMetadataRef.current } : {}),
-            })) as GuideContext
-            pageGuideContextRef.current = ctx
-          }
-
-          const trace = [...sessionReplaySignalsRef.current]
-          const coachEvent: GuideUiEvent = {
-            type: 'data-refresh',
-            pathname,
-            label: 'interactive:replay_coach_tick',
-            timestamp: Date.now(),
-          }
-          affectiveWorldRef.current.ingestAppTrigger('coach.replay_coach_tick', {
-            elapsed_sec: raw.elapsed_sec,
-          })
-          const reaction = await runLlmReaction(() =>
-            generateGuideReactionWithLightLlm({
-              context: ctx,
-              event: coachEvent,
-              executeMcpTools: false,
-              sessionReplaySignals: trace.length ? trace : undefined,
-              affectiveAugment: buildAffectiveAugmentForLlm(affectiveWorldRef.current, ctx),
-              sessionHint: buildGuideInteractionSessionHint({
-                viewEnteredAtMs: viewEnteredAtRef.current,
-                recentCoachTitlesLower: spokenTitlesRef.current,
-                lastTriggerType: 'data-refresh',
-              }),
-              coachTurnMemory: coachTurnMemoryForPrompt(coachTurnMemoryRef),
-            }),
-          )
-          const subKey =
-            reaction.subtitle.trim().toLowerCase().slice(0, 64) ||
-            reaction.title.trim().toLowerCase().slice(0, 48)
-          const key = `replay_coach:seg:${bucketCaptured}:${subKey}`
-          if (!subKey || spokenTitlesRef.current.includes(key)) {
-            lastReplayCoachSegmentBucketRef.current = bucketCaptured
-            return
-          }
-          spokenTitlesRef.current = [...spokenTitlesRef.current.slice(-9), key]
-          lastReplayCoachSegmentBucketRef.current = bucketCaptured
-          lastSpokenAtRef.current = Date.now()
-          setExternalEvent({
-            mood: reaction.mood,
-            title: reaction.title,
-            subtitle: reaction.subtitle,
-            duration: Math.min(9000, Math.max(5200, reaction.duration)),
-            source: 'navigation',
-            toastType: mapReactionMoodToToastType(reaction.mood),
-          })
-          appendGuideCoachTurnMemory(coachTurnMemoryRef, {
-            trigger: coachEvent.type,
-            label: coachEvent.label,
-            coachTitle: reaction.title,
-            coachSubtitleSnippet: reaction.subtitle.slice(0, 200),
-          })
-          setMessageVisible(true)
-        } catch {
-          lastReplayCoachSegmentBucketRef.current = bucketCaptured
-        } finally {
-          replayCoachInFlightRef.current = false
+          const segAt = plan.segments.find((s) => s.index === segmentIndex) ?? null
+          lastMicroZoneRef.current = inferReplayMicroZone(sync, segAt)
+          lastMicroZoneAtSecRef.current = sync.elapsedSec
+          return
         }
-      })()
+      } else {
+        const segmentIndex = Math.floor(sync.elapsedSec / REPLAY_COACH_FALLBACK_SEC)
+        if (segmentIndex > lastReplayCoachSegmentIndexRef.current) {
+          lastReplayCoachSegmentIndexRef.current = segmentIndex
+          const msg = buildReplayLiveCoachMessage(ctx, sync, plan)
+          pushReplayCoachMessage(
+            { setExternalEvent, setMessageVisible, lastSpokenAtRef, spokenTitlesRef, coachTurnMemoryRef },
+            msg,
+            `replay:segment:${segmentIndex}`
+          )
+          lastMicroZoneAtSecRef.current = sync.elapsedSec
+          return
+        }
+      }
+
+      const segEntry = plan
+        ? plan.segments.find((s) => s.index === replaySegmentIndexAtSync(plan, sync.elapsedSec)) ?? null
+        : null
+      const zone = inferReplayMicroZone(sync, segEntry)
+      const elapsedSinceMicro = sync.elapsedSec - lastMicroZoneAtSecRef.current
+      const zoneChanged = zone !== lastMicroZoneRef.current
+      if (!zoneChanged && elapsedSinceMicro < REPLAY_MICRO_ZONE_INTERVAL_SEC) return
+      if (zoneChanged && elapsedSinceMicro < 3) return
+
+      lastMicroZoneRef.current = zone
+      lastMicroZoneAtSecRef.current = sync.elapsedSec
+      const msg = buildReplayLiveCoachMessage(ctx, sync, plan, { microZone: zone })
+      pushReplayCoachMessage(
+        { setExternalEvent, setMessageVisible, lastSpokenAtRef, spokenTitlesRef, coachTurnMemoryRef },
+        msg,
+        `replay:micro:${zone}:${Math.floor(sync.elapsedSec)}`
+      )
     }
+
     window.addEventListener(GUARDDH_PET_REPLAY_TICK, onPetReplayTick as EventListener)
     return () => window.removeEventListener(GUARDDH_PET_REPLAY_TICK, onPetReplayTick as EventListener)
   }, [
     pathname,
     userId,
-    provider,
-    runLlmReaction,
     petClientHints,
     contextualRouteId,
     contextualAttemptId,
-    approxGeo,
+    setExternalEvent,
+    setMessageVisible,
+    affectiveWorldRef,
+    lastSpokenAtRef,
+    spokenTitlesRef,
+    coachTurnMemoryRef,
   ])
 
   return { sessionReplaySignalsRef, replayStructuralAtRef }

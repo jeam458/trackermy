@@ -24,10 +24,11 @@ export type RostroExprFrame = {
  */
 export const ROSTRO_ATLAS_URL = USE_PET_ESTADOS_SPRITE_SHEET ? PET_ESTADOS_SHEET_URL : PET_ROSTRO_SINGLE_URL
 
+/** Retrato único `patt-pet.png`: encuadre completo centrado (sin crop de hoja 7×3). */
 const SINGLE_PORTRAIT: RostroExprFrame = {
   focusX: 50,
-  focusY: 44,
-  zoom: 1.32,
+  focusY: 50,
+  zoom: 1,
 }
 
 /** Ajuste fino por slug (tile); en rejilla en px se aplica como fracción ~1% del tamaño del contenedor sobre posición. */
@@ -177,8 +178,8 @@ export function applyRostroFrame(
       : base
     el.style.backgroundImage = `url(${PET_ROSTRO_SINGLE_URL})`
     el.style.backgroundRepeat = 'no-repeat'
-    el.style.backgroundSize = `${f.zoom * 100}% auto`
-    el.style.backgroundPosition = `${f.focusX}% ${f.focusY}%`
+    el.style.backgroundSize = 'contain'
+    el.style.backgroundPosition = 'center center'
     return
   }
 

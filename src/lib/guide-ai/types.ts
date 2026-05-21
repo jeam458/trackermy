@@ -67,6 +67,18 @@ export type GuideAttemptSummary = {
   distanceKm: number | null
 }
 
+/** Récord e intentos en ficha de ruta (`/dashboard/routes/view`). */
+export type GuideRouteDetailSummary = {
+  /** Mejor tiempo público histórico en la ruta (todos los intentos públicos). */
+  routeRecordTimeSec: number | null
+  /** Tu mejor tiempo público en esta ruta. */
+  myBestTimeSec: number | null
+  /** Puesto de tu mejor entre intentos públicos (1 = récord de la ruta). */
+  myRankAmongPublic: number | null
+  publicAttemptCount: number
+  myPublicAttemptCount: number
+}
+
 /** Ranking de ruta (ventana semanal alineada con la UI de route-ranking). */
 export type GuideRankingSummary = {
   window: 'weekly'
@@ -199,6 +211,7 @@ export type GuideContext = {
   attemptSummary?: GuideAttemptSummary | null
   screenKind?: GuideScreenKind
   rankingSummary?: GuideRankingSummary | null
+  routeDetailSummary?: GuideRouteDetailSummary | null
   replaySummary?: GuideReplaySummary | null
   profileSummary?: GuideProfileSummary | null
   activitySummary?: GuideActivitySummary | null

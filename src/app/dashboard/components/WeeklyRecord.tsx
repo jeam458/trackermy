@@ -8,6 +8,7 @@ import { animate, stagger } from 'animejs'
 import type { Target } from 'animejs'
 import type { RouteTrackPoint } from '@/core/domain/Route'
 import { RouteCardSilhouette } from '@/components/routes/RouteCardSilhouette'
+import { DASHBOARD_ROUTE_CARD_TITLE_CLASS } from '@/app/dashboard/components/dashboardTypography'
 
 const DIFFICULTY_BAR_PCTS: Record<'Expert' | 'Intermediate' | 'Beginner', readonly [number, number, number]> = {
   Expert: [38, 62, 88],
@@ -98,16 +99,14 @@ export default function WeeklyRecord({
       />
       <div className="flex-1 space-y-2 min-w-0 pl-1.5">
         <div>
-          <h3 className="text-[1.05rem] font-bold text-slate-50 truncate group-hover:text-gdh-brand-highlight transition-colors tracking-tight">
-            {routeName}
-          </h3>
-          <p className="text-[11px] text-slate-400 font-medium tracking-wide">
+          <h3 className={DASHBOARD_ROUTE_CARD_TITLE_CLASS}>{routeName}</h3>
+          <p className="truncate text-[10px] text-slate-400 font-medium">
             <span className={getDifficultyColor(difficulty)}>{difficulty}</span>
             <span className="mx-1.5 text-slate-500">·</span>
             {distance}
           </p>
           {(popularityLine || avgSpeedLine) && (
-            <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+            <p className="mt-0.5 truncate text-[10px] leading-tight text-slate-500">
               {popularityLine}
               {popularityLine && avgSpeedLine ? <span className="text-slate-600"> · </span> : null}
               {avgSpeedLine ? <span className="text-slate-400">{avgSpeedLine}</span> : null}

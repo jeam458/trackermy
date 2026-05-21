@@ -20,7 +20,10 @@ import {
 } from '@/lib/guide-ai/humanInteractionSkill'
 import { buildCoachKnowledgeEvidenceFromNodes, COACH_KNOWLEDGE_NODES } from '@/lib/guide-ai/coachKnowledgeTree'
 import { buildReplayCoachSnapshot } from '@/lib/guide-ai/guideReplayCoachSnapshot'
+import { getReplaySegmentPlan } from '@/lib/replay/replaySegmentPlanClient'
 import { coachVosFirstName } from '@/lib/guide-ai/riderCoachDisplayName'
+import { routeTerrainTip, terrainLabelFromRoute } from '@/lib/guide-ai/guideRouteTerrainHints'
+import { COACH_HUMANIZATION_FOR_LLM_PROMPT } from '@/lib/guide-ai/coachHumanizationSkill'
 import type { GuideCoachTurnMemoryPromptRow } from '@/lib/guide-ai/guideCoachTurnMemory'
 import type { GuideContext, GuideInteractionSessionHint, GuideSessionReplaySignal, GuideUiEvent } from '@/lib/guide-ai/types'
 
@@ -41,7 +44,7 @@ export function interactionHint(pathname: string, event: Pick<GuideUiEvent, 'typ
     return 'Red de vuelta: breve reconocimiento + qué se actualiza (sync, ranking, datos frescos). pet_mood alineado (happy/guide según intensidad del dato).'
   }
   if (event.label === 'interactive:replay_coach_tick') {
-    return 'Coach en vivo en replay: leé replay_coach_snapshot + coach_knowledge_evidence + session_recent_replay + attempt_summary. Título: frase corta de cabina (≤56 chars) con intención técnica (pendiente, caja, frenos, mirada, cadencia) — prohibido usar solo el nombre de la ruta, “X · coach” o repetir route_name como título entero. Subtítulo: 2–3 frases en tuteo que narren el tramo con datos del snapshot (gps_vertical_mode, gps_grade_pct_est, uphill_pedaling_likely, speed_vs_personal_avg, coaching_lens, sector_phase); hasta ~220 caracteres; una acción concreta por mensaje.'
+    return 'Coach en vivo en replay: leé replay_coach_snapshot (incluye segment_index, segment_diagnosis_es, segment_recommendation_es, segment_evidence_citation_es) + coach_knowledge_evidence + session_recent_replay. Narrá el TRAMO actual por distancia, no solo tiempo genérico. Título ≤56 chars con intención técnica (tramo Tn, pendiente, freno, mirada). Subtítulo ~80–220 chars: diagnóstico del tramo + una acción; citá evidencia como referencia bibliográfica interna (no inventes papers).'
   }
   if (event.label?.startsWith('interactive:replay_followup_')) {
     return 'Seguís en replay: otro ángulo (tramo distinto, ritmo vs altitud, hábito de mirada/freno). Datos solo del JSON o session_recent_replay; pet_mood coherente; no genérico.'
@@ -114,7 +117,7 @@ export function buildGuideNarrationFullPrompt(input: {
   const pLower = context.pathname.toLowerCase()
   const routeDetailHard =
     pLower.includes('/dashboard/routes/view') && context.currentRoute
-      ? 'En detalle de ruta: el subtitle DEBE incluir al menos dos datos concretos tomados de current_route o route_track_point_count (km, desnivel, difficulty, fragmento de description, o cantidad de puntos GPS). Prohibido contestar solo con frases genéricas sin números ni nombre de ruta.'
+      ? 'En detalle de ruta: el subtitle DEBE incluir al menos tres datos concretos entre current_route, route_detail_summary (récord ruta, tu mejor, puesto), route_track_point_count y ranking_summary semanal si existe. Incluí desnivel (+m), récord o “sin récord”, tu mejor o invitación a primer intento, pista de terreno (description o route_terrain_hint_es) y un micro-tip técnico. Prohibido solo frases genéricas.'
       : ''
   const attemptStatsHard =
     pLower.includes('/dashboard/routes/attempt-stats') && context.attemptSummary
@@ -155,7 +158,13 @@ export function buildGuideNarrationFullPrompt(input: {
       : ''
 
   const replayCoachSnapshot =
-    pLower.includes('attempt-replay') ? buildReplayCoachSnapshot(sessionReplay, context) : null
+    pLower.includes('attempt-replay')
+      ? buildReplayCoachSnapshot(
+          sessionReplay,
+          context,
+          context.attemptId ? getReplaySegmentPlan(context.attemptId) : null
+        )
+      : null
 
   const coachNodes =
     context.coachKnowledgeNodes != null && context.coachKnowledgeNodes.length > 0
@@ -239,11 +248,41 @@ export function buildGuideNarrationFullPrompt(input: {
       approx_lng: context.approxLng ?? null,
       screen_kind: context.screenKind ?? inferScreenKind(context.pathname),
       ranking_summary: context.rankingSummary ?? null,
+      route_detail_summary: context.routeDetailSummary ?? null,
+      route_terrain_hint_es: context.currentRoute
+        ? terrainLabelFromRoute(
+            context.currentRoute.difficulty,
+            context.currentRoute.elevationGainM,
+            context.currentRoute.description
+          )
+        : null,
+      route_terrain_tip_es: context.currentRoute
+        ? routeTerrainTip(context.currentRoute.difficulty, context.currentRoute.elevationGainM)
+        : null,
       replay_summary: context.replaySummary ?? null,
       profile_summary: context.profileSummary ?? null,
       activity_summary: context.activitySummary ?? null,
       session_recent_replay: sessionReplay,
       replay_coach_snapshot: replayCoachSnapshot,
+      replay_segment_plan: context.attemptId
+        ? (() => {
+            const plan = getReplaySegmentPlan(context.attemptId)
+            if (!plan) return null
+            return {
+              segment_count: plan.segmentCount,
+              segments: plan.segments.map((s) => ({
+                index: s.index + 1,
+                label: s.label,
+                start_sec: Math.round(s.startSec),
+                end_sec: Math.round(s.endSec),
+                status: s.status,
+                diagnosis_es: s.diagnosis_es,
+                recommendation_es: s.recommendation_es,
+                evidence_citation_es: s.evidence.citation_label_es,
+              })),
+            }
+          })()
+        : null,
       coach_knowledge_evidence: coachKnowledgeEvidence,
       rider_coaching_spectrum: context.riderCoachingSpectrum ?? null,
       maintenance_hints: context.maintenanceHints ?? null,
@@ -302,6 +341,7 @@ export function buildGuideNarrationFullPrompt(input: {
     `[SKILL_REACCION_CONTEXTO]\n${CONTEXT_REACTION_SKILL}`,
     `[MEMORIA_TURNOS]\n${COACH_TURN_MEMORY_PROMPT_RULES}`,
     `[INTERACCION_HUMANA]\n${HUMAN_INTERACTION_PRINCIPLES}`,
+    `[SKILL_COACH_HUMANIZATION]\n${COACH_HUMANIZATION_FOR_LLM_PROMPT}`,
     `[FLUJO_NATURAL_INTERACION]\n${GUIDE_NATURAL_INTERACTION_FLOW}`,
     `[PERFIL_VOZ]\n${getGuideVoiceProfileAddon()}`,
     `[PANTALLA]\n${getScreenKindOutputHints(context.screenKind ?? inferScreenKind(context.pathname))}`,

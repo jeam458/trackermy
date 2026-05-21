@@ -27,6 +27,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { cn } from '@/lib/utils'
 
 // Badge de calidad del track
@@ -89,6 +91,7 @@ function TrackStats({
 export default function CreateRoutePage() {
   const router = useRouter()
   const [user, setUser] = useState<User | null>(null)
+  useDashboardPageContentReady(!!user)
   const [showStats, setShowStats] = useState(false)
   /** Proyectar clics a vías OSM cacheadas (tras descargar tiles offline en esa zona). */
   const [lockToNetwork, setLockToNetwork] = useState(false)
@@ -139,6 +142,7 @@ export default function CreateRoutePage() {
     removeTrackPoint,
     undoLastPoint,
     useCurrentLocation,
+    setStartFromCurrentGps,
     setName,
     setDescription,
     setDifficulty,
@@ -166,21 +170,14 @@ export default function CreateRoutePage() {
     }
   }
 
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <div className="text-center">
-          <BrandSpinner className="mx-auto mb-4" size={40} />
-          <p className="text-gray-400">Cargando...</p>
-        </div>
-      </div>
-    )
-  }
-
   const allPointsCount = [startPoint, ...trackPoints, endPoint].filter(Boolean).length
 
   return (
-    <div className="min-h-screen bg-gdh-page text-slate-100">
+    <DashboardScreen
+      className="text-slate-100"
+      contentMaxWidth="7xl"
+      contentClassName="!p-4"
+      header={
       <DashboardAppTopBar
         leading={
           <button
@@ -223,8 +220,15 @@ export default function CreateRoutePage() {
           </DashboardAppTopBarTrailingCluster>
         }
       />
-
-      <div className="max-w-7xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+      }
+    >
+      {!user ? (
+        <div className="flex min-h-[min(50vh,400px)] flex-col items-center justify-center py-16 text-center">
+          <BrandSpinner className="mx-auto mb-4" size={40} />
+          <p className="text-gray-400">Cargando...</p>
+        </div>
+      ) : (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Columna izquierda - Mapa */}
         <div className="lg:col-span-2 space-y-4">
           {/* Mapa */}
@@ -299,13 +303,23 @@ export default function CreateRoutePage() {
             </h3>
 
             {!isDrawing ? (
-              <button
-                onClick={startDrawing}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
-              >
-                <MapPin size={20} />
-                Comenzar a Dibujar
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setStartFromCurrentGps()}
+                  className="w-full py-2.5 rounded-lg border border-gdh-brand/40 bg-gdh-brand/12 text-sm font-semibold text-gdh-brand-highlight hover:bg-gdh-brand/18 transition-colors flex items-center justify-center gap-2"
+                >
+                  <Navigation size={18} aria-hidden />
+                  Usar mi GPS como partida
+                </button>
+                <button
+                  onClick={startDrawing}
+                  className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <MapPin size={20} />
+                  Comenzar a Dibujar
+                </button>
+              </div>
             ) : (
               <div className="space-y-3">
                 <div className="p-3 bg-slate-800 rounded-lg">
@@ -512,6 +526,7 @@ export default function CreateRoutePage() {
           )}
         </div>
       </div>
-    </div>
+      )}
+    </DashboardScreen>
   )
 }

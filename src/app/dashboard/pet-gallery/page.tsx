@@ -10,37 +10,43 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { cn } from '@/lib/utils'
 
 export default function PetGalleryPage() {
   return (
-    <div className="min-h-screen bg-gdh-canvas-2 text-slate-100 pb-28">
-      <DashboardAppTopBar
-        leading={
-          <Link
-            href="/dashboard"
-            className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
-            aria-label="Volver"
-          >
-            <ArrowLeft size={22} aria-hidden />
-          </Link>
-        }
-        center={
-          <DashboardAppTopBarHeading
-            title="Pet GuardDH — galería"
-            subtitle={
-              <span className="text-center text-[10px] leading-snug sm:text-xs">
-                Mismo rostro (atlas) · crossfade <code className="text-slate-400">animejs</code> en{' '}
-                <code className="text-slate-400">guardDhPetAnime.ts</code> · celdas en{' '}
-                <code className="text-slate-400">guardDhPetRostroFrames.ts</code>
-              </span>
-            }
-          />
-        }
-        trailing={<DashboardAppTopBarTrailingCluster />}
-      />
-
-      <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-3xl mx-auto">
+    <DashboardScreen
+      className="bg-gdh-canvas-2"
+      contentMaxWidth="4xl"
+      contentClassName="!p-4"
+      header={
+        <DashboardAppTopBar
+          leading={
+            <Link
+              href="/dashboard"
+              className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
+              aria-label="Volver"
+            >
+              <ArrowLeft size={22} aria-hidden />
+            </Link>
+          }
+          center={
+            <DashboardAppTopBarHeading
+              title="Pet GuardDH — galería"
+              subtitle={
+                <span className="text-center text-[10px] leading-snug sm:text-xs">
+                  Mismo rostro (atlas) · crossfade <code className="text-slate-400">animejs</code> en{' '}
+                  <code className="text-slate-400">guardDhPetAnime.ts</code> · celdas en{' '}
+                  <code className="text-slate-400">guardDhPetRostroFrames.ts</code>
+                </span>
+              }
+            />
+          }
+          trailing={<DashboardAppTopBarTrailingCluster />}
+        />
+      }
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {ALL_PET_EMOTIONS.map((e: PetEmotion) => (
           <div
             key={e}
@@ -52,6 +58,6 @@ export default function PetGalleryPage() {
           </div>
         ))}
       </div>
-    </div>
+    </DashboardScreen>
   )
 }

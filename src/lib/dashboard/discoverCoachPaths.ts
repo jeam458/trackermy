@@ -6,7 +6,7 @@ export function isDashboardDiscoverHome(pathname: string | null | undefined): bo
 
 /**
  * Pantallas donde el coach vive en el slot de cabecera (`#gdh-dashboard-coach-header-slot`).
- * Excluye grabación (dock propio). Replay u otras sin slot siguen con dock flotante si aplica.
+ * Excluye grabación (dock propio en la barra inferior).
  */
 export function isDashboardCoachHeaderSlotRoute(pathname: string | null | undefined): boolean {
   if (!pathname) return false

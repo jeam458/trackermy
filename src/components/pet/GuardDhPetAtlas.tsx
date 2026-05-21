@@ -14,11 +14,13 @@ import { usePetEmotionRecipeFor, usePetEmotionRecipes } from '@/components/pet/P
 import { runToastGlanceOnPupils, type ToastGlanceDirection } from '@/components/pet/guardDhPetToastGlance'
 import { PetProceduralExpressionOverlay } from '@/components/pet/PetProceduralExpressionOverlay'
 import { PetBrandSvgInline } from '@/components/pet/PetBrandSvgInline'
-import { USE_GUARD_DH_VECTOR_PET, USE_PET_BRAND_SVG } from '@/lib/pet/petRuntimeConfig'
+import {
+  USE_GUARD_DH_VECTOR_PET,
+  USE_PET_BRAND_SVG,
+  USE_PET_ESTADOS_SPRITE_SHEET,
+} from '@/lib/pet/petRuntimeConfig'
 import { playPetBrandSvgPartEnter } from '@/lib/pet/guardDhPetBrandSvgPartsAnime'
 import { GuardDhPetVectorAvatar } from '@/components/pet/petVector/GuardDhPetVectorAvatar'
-import { cn } from '@/lib/utils'
-
 /** Solo se muestra en rider cuando `aiMindState === 'thinking'` (generando con WebLLM). */
 function PetAiThinkingLamp({ size }: { size: number }) {
   const box = Math.max(20, Math.round(size * 0.36))
@@ -198,9 +200,6 @@ export function GuardDhPetAtlas({
 
   const vectorPartial = (e: PetEmotion) => bySlug.get(e)?.proceduralFace ?? null
 
-  /** PNG `patt-pet` puede traer blanco o “tablero” grabado sin alpha real; multiply + base oscura lo integra al UI. */
-  const usePngRostro = !USE_PET_BRAND_SVG && !USE_GUARD_DH_VECTOR_PET
-
   return (
     <div
       className={`relative shrink-0 overflow-visible ${className}`}
@@ -222,15 +221,9 @@ export function GuardDhPetAtlas({
         ref={wrapRef}
         className="absolute inset-0 overflow-hidden rounded-full border border-white/20 bg-transparent shadow-[0_6px_20px_rgba(0,0,0,0.35)]"
       >
-        {usePngRostro ? (
-          <div className="pointer-events-none absolute inset-0 z-0 bg-gdh-canvas-2" aria-hidden />
-        ) : null}
         <div
           ref={face0Ref}
-          className={cn(
-            'absolute inset-0 will-change-transform pointer-events-none overflow-hidden',
-            usePngRostro && 'z-[1] mix-blend-multiply'
-          )}
+          className="absolute inset-0 z-[1] will-change-transform pointer-events-none overflow-hidden"
           style={{ transformOrigin: '50% 50%' }}
         >
           {USE_PET_BRAND_SVG ? (
@@ -241,17 +234,14 @@ export function GuardDhPetAtlas({
         </div>
         <div
           ref={face1Ref}
-          className={cn(
-            'absolute inset-0 will-change-transform pointer-events-none overflow-hidden',
-            usePngRostro && 'z-[1] mix-blend-multiply'
-          )}
+          className="absolute inset-0 z-[1] will-change-transform pointer-events-none overflow-hidden"
           style={{ transformOrigin: '50% 50%' }}
         >
           {!USE_PET_BRAND_SVG && USE_GUARD_DH_VECTOR_PET ? (
             <GuardDhPetVectorAvatar emotion={layerEmotions[1]} proceduralFaceFromDb={vectorPartial(layerEmotions[1])} />
           ) : null}
         </div>
-        {!USE_PET_BRAND_SVG && !USE_GUARD_DH_VECTOR_PET ? (
+        {USE_PET_ESTADOS_SPRITE_SHEET && !USE_PET_BRAND_SVG && !USE_GUARD_DH_VECTOR_PET ? (
           <>
             <div
               className="absolute inset-0 z-[6] flex justify-center pointer-events-none"

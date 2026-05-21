@@ -5,12 +5,21 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Share2, Trophy } from 'lucide-react'
 import { RouteFlowStickyHeader } from '@/components/routes/RouteFlowStickyHeader'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { mapPointsFromAttemptGpsJson } from '@/lib/routeAttemptInsert'
 import { buildRecordedTrackRows } from '@/lib/recordedTrackOverviewRows'
 import { buildDetailedRideSegments } from '@/lib/recordedTrackSegments'
 import { buildRideMentorReport } from '@/lib/rideMentorAnalysis'
+import {
+  buildOrganizedRideRecommendations,
+  buildRideSegmentPlan,
+  DEFAULT_RIDE_SEGMENT_COUNT,
+} from '@/lib/rideSegmentCoach'
+import { setReplaySegmentPlan } from '@/lib/replay/replaySegmentPlanClient'
+import { RideSegmentCoachSection } from '@/components/routes/RideSegmentCoachSection'
 import { normalizeRouteViewFrom, routeViewUrl } from '@/lib/routeViewNavigation'
 import { generateLocalCoachAdvice, getLocalCoachRuntimeInfo } from '@/lib/localAiCoach'
 
@@ -255,6 +264,7 @@ function AttemptStatsInner() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState<AttemptStatsRow | null>(null)
+  useDashboardPageContentReady(!loading && !error && !!attempt)
   const [routeName, setRouteName] = useState<string>('Ruta')
   const [riderName, setRiderName] = useState<string>('Rider')
   const [riderAvatar, setRiderAvatar] = useState<string | null>(null)
@@ -265,8 +275,8 @@ function AttemptStatsInner() {
   const [coachRuntimeModel, setCoachRuntimeModel] = useState<string | null>(null)
   const [percentile, setPercentile] = useState<number | null>(null)
   const [bestTimeDiffSec, setBestTimeDiffSec] = useState<number | null>(null)
-  const [showDetailedSegments, setShowDetailedSegments] = useState(false)
-  const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number | null>(null)
+  const [showDetailedSegments, setShowDetailedSegments] = useState(true)
+  const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number | null>(0)
 
   useEffect(() => {
     let cancelled = false
@@ -367,8 +377,24 @@ function AttemptStatsInner() {
     [attempt]
   )
   const rows = useMemo(() => buildRecordedTrackRows(points), [points])
-  const detailedSegments = useMemo(() => buildDetailedRideSegments(rows, 6), [rows])
-  const mentor = useMemo(() => buildRideMentorReport(rows, 6), [rows])
+  const detailedSegments = useMemo(
+    () => buildDetailedRideSegments(rows, DEFAULT_RIDE_SEGMENT_COUNT),
+    [rows]
+  )
+  const mentor = useMemo(() => buildRideMentorReport(rows, DEFAULT_RIDE_SEGMENT_COUNT), [rows])
+  const segmentPlan = useMemo(() => {
+    if (!attemptId || rows.length < 2) return null
+    return buildRideSegmentPlan(rows, attemptId, DEFAULT_RIDE_SEGMENT_COUNT)
+  }, [attemptId, rows])
+  const organized = useMemo(
+    () => (segmentPlan ? buildOrganizedRideRecommendations(segmentPlan) : null),
+    [segmentPlan]
+  )
+
+  useEffect(() => {
+    if (!attemptId || !segmentPlan) return
+    setReplaySegmentPlan(attemptId, segmentPlan)
+  }, [attemptId, segmentPlan])
 
   const onRunLocalCoach = async () => {
     if (!attempt || coachLoading) return
@@ -436,27 +462,12 @@ function AttemptStatsInner() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <BrandLogoLoader label="Cargando estadísticas..." compact showRing />
-      </div>
-    )
-  }
-
-  if (error || !attempt) {
-    return (
-      <div className="min-h-screen bg-gdh-page text-slate-100">
-        <div className="max-w-lg mx-auto px-4 pb-10">
-          <RouteFlowStickyHeader backHref={backHref} backLabel="Volver" />
-          <p className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">{error || 'No se pudo cargar.'}</p>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-gdh-page text-slate-100 pb-10">
+    <DashboardScreen
+      className="text-slate-100"
+      contentMaxWidth="lg"
+      contentClassName="space-y-4"
+      header={
       <RouteFlowStickyHeader
         backHref={backHref}
         backLabel="Volver"
@@ -487,7 +498,18 @@ function AttemptStatsInner() {
           </>
         }
       />
-      <div className="max-w-lg mx-auto space-y-4 px-4">
+      }
+    >
+      {loading ? (
+        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
+          <BrandLogoLoader label="Cargando estadísticas..." compact showRing />
+        </div>
+      ) : error || !attempt ? (
+        <p className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">
+          {error || 'No se pudo cargar.'}
+        </p>
+      ) : (
+        <>
         <section className="rounded-2xl border border-white/10 bg-gdh-card p-4">
           <div className="mt-0">
             <SegmentPerformanceChart
@@ -530,6 +552,23 @@ function AttemptStatsInner() {
           </div>
 
         </section>
+
+        {organized && segmentPlan ? (
+          <section className="rounded-2xl border border-white/10 bg-gdh-card p-4">
+            <h2 className="text-xl font-bold text-white">Análisis por tramos</h2>
+            <p className="text-sm text-slate-400 mt-1">
+              Seis bloques por distancia con diagnóstico, recomendación y base en biblioteca técnica (ciencia + consenso de práctica).
+            </p>
+            <div className="mt-3">
+              <RideSegmentCoachSection
+                organized={organized}
+                segments={segmentPlan.segments}
+                selectedIndex={selectedSegmentIndex}
+                onSelectSegment={setSelectedSegmentIndex}
+              />
+            </div>
+          </section>
+        ) : null}
 
         <section className="rounded-2xl border border-white/10 bg-gdh-card p-4">
           <h2 className="text-xl font-bold text-white">Análisis del rider</h2>
@@ -596,7 +635,7 @@ function AttemptStatsInner() {
               <div>
                 <p className="text-sm font-semibold text-gdh-brand-highlight">Coach IA local (WebLLM / respaldo)</p>
                 <p className="text-xs text-slate-300">
-                  Genera recomendaciones y las coloca automáticamente en cada tramo detallado.
+                  Opcional: refina el plan por tramos con IA local (WebLLM). El análisis base ya está arriba.
                 </p>
                 <p className="text-[11px] text-slate-300/90 mt-1">
                   Motor activo: {coachRuntimeModel || (getLocalCoachRuntimeInfo().webgpu ? 'inicializando modelo…' : 'WebGPU no disponible')}
@@ -631,7 +670,7 @@ function AttemptStatsInner() {
 
           {!showDetailedSegments ? (
             <p className="mt-3 text-sm text-slate-300 rounded-xl border border-white/10 bg-slate-700/30 p-3">
-              Pulsa <span className="font-semibold text-gdh-brand-highlight">Analizar con IA</span> para generar los tramos detallados con mapa.
+              Pulsa <span className="font-semibold text-gdh-brand-highlight">Analizar con IA</span> para añadir recomendaciones IA en cada tramo con mapa.
             </p>
           ) : (
             <div className="mt-3 space-y-3">
@@ -692,13 +731,17 @@ function AttemptStatsInner() {
                       <SegmentMiniMap points={seg.points} />
                     </div>
 
-                    {aiSegmentRecommendations[seg.index] && (
+                    {(aiSegmentRecommendations[seg.index] ||
+                      segmentPlan?.segments[seg.index]?.recommendation_es) && (
                       <div className="mt-2 rounded-md border border-gdh-brand/30 bg-gdh-brand/10 p-2">
                         <p className="text-[11px] uppercase tracking-wide text-gdh-brand-highlight font-semibold">
-                          Recomendación IA del tramo
+                          {aiSegmentRecommendations[seg.index]
+                            ? 'Recomendación IA del tramo'
+                            : 'Recomendación del tramo'}
                         </p>
                         <p className="text-[12px] text-slate-100 mt-1 leading-relaxed">
-                          {aiSegmentRecommendations[seg.index]}
+                          {aiSegmentRecommendations[seg.index] ||
+                            segmentPlan?.segments[seg.index]?.recommendation_es}
                         </p>
                       </div>
                     )}
@@ -708,8 +751,9 @@ function AttemptStatsInner() {
             </div>
           )}
         </section>
-      </div>
-    </div>
+        </>
+      )}
+    </DashboardScreen>
   )
 }
 

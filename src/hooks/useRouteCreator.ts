@@ -70,6 +70,8 @@ export interface UseRouteCreatorReturn extends RouteCreationState {
   cancelPointSelection: () => void
   setPointSelectionMode: React.Dispatch<React.SetStateAction<'start' | 'end' | 'intermediate' | null>>
   useCurrentLocation: () => void
+  /** Fija el punto de partida con el GPS actual (al publicar / crear). */
+  setStartFromCurrentGps: () => void
 }
 
 const PROCESSING_SERVICE = new GPSTrackProcessingService()
@@ -152,22 +154,45 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
     setTrackPoints((prev) => [...prev, point])
   }, [])
 
+  const applyCurrentGpsFix = useCallback(
+    (onPoint: (point: MapPoint) => void, onError: (msg: string) => void) => {
+      if (!navigator.geolocation) {
+        onError('Geolocalización no soportada por este dispositivo')
+        return
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          onPoint({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            altitude: position.coords.altitude ?? undefined,
+            accuracy: position.coords.accuracy ?? undefined,
+          })
+        },
+        () => onError('No se pudo obtener tu ubicación. Revisa permisos y GPS.'),
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      )
+    },
+    []
+  )
+
+  const setStartFromCurrentGps = useCallback(() => {
+    applyCurrentGpsFix(
+      (point) => {
+        setStartPoint(point)
+        setEndPoint(null)
+        setTrackPoints([])
+        setPointSelectionMode(null)
+        setErrors([])
+      },
+      (msg) => setErrors([msg])
+    )
+  }, [applyCurrentGpsFix])
+
   // Usar ubicación actual (respeta modo inicio / meta / intermedio)
   const useCurrentLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      setErrors(['Geolocalización no soportada por este dispositivo'])
-      return
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const point: MapPoint = {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          altitude: position.coords.altitude ?? undefined,
-          accuracy: position.coords.accuracy ?? undefined,
-        }
-
+    applyCurrentGpsFix(
+      (point) => {
         const { pointSelectionMode: mode, startPoint: sp, endPoint: ep } =
           drawStateRef.current
 
@@ -195,30 +220,9 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
         }
         addTrackPoint(point)
       },
-      (error) => {
-        let errorMsg = 'No se pudo obtener tu ubicación. '
-        switch (error.code) {
-          case error.PERMISSION_DENIED:
-            errorMsg += 'Por favor permite el acceso a tu ubicación en el navegador.'
-            break
-          case error.POSITION_UNAVAILABLE:
-            errorMsg += 'La información de ubicación no está disponible.'
-            break
-          case error.TIMEOUT:
-            errorMsg += 'Se agotó el tiempo de espera para obtener la ubicación.'
-            break
-          default:
-            errorMsg += 'Error desconocido.'
-        }
-        setErrors([errorMsg])
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 10000,
-      }
+      (msg) => setErrors([msg])
     )
-  }, [addTrackPoint])
+  }, [applyCurrentGpsFix, addTrackPoint])
 
   // Eliminar punto
   const removeTrackPoint = useCallback((index: number) => {
@@ -510,6 +514,7 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
     cancelPointSelection,
     setPointSelectionMode,
     useCurrentLocation,
+    setStartFromCurrentGps,
 
     // Acciones de formulario
     setName,

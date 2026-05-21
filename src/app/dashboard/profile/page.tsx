@@ -24,6 +24,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { cn } from '@/lib/utils'
 import { toast } from '@/lib/toast'
@@ -58,6 +60,7 @@ export default function ProfilePage() {
   const p = messages.profile
 
   const [isLoading, setIsLoading] = useState(true)
+  useDashboardPageContentReady(!isLoading)
   const [userId, setUserId] = useState<string | null>(null)
 
   const [isEditing, setIsEditing] = useState(false)
@@ -472,12 +475,13 @@ export default function ProfilePage() {
     setIsEditing(false)
   }
 
-  if (isLoading) {
-    return <PageLoadingShimmer label={p.loading} />
-  }
-
   return (
-    <div className="gdh-immersive-page min-h-screen text-slate-100 font-sans selection:bg-amber-500/30">
+    <DashboardScreen
+      className="gdh-immersive-page font-sans selection:bg-amber-500/30"
+      contentMaxWidth="lg"
+      contentClassName="max-w-md mx-auto space-y-10"
+      header={
+    <>
       <input
         ref={avatarInputRef}
         type="file"
@@ -581,9 +585,13 @@ export default function ProfilePage() {
           </div>
         </div>
       </DashboardAppTopBar>
-
-      <div className="max-w-md mx-auto px-4 space-y-10 pb-28">
-
+    </>
+      }
+    >
+      {isLoading ? (
+        <PageLoadingShimmer label={p.loading} />
+      ) : (
+        <>
         <UserHeader
           {...user}
           isEditing={isEditing}
@@ -722,7 +730,8 @@ export default function ProfilePage() {
         ) : null}
 
         <RiderStatsPanel userId={userId} riderWeightKg={riderWeightNum} />
-      </div>
+        </>
+      )}
 
       <RouteSelectionModal
         isOpen={isModalOpen}
@@ -730,6 +739,6 @@ export default function ProfilePage() {
         selectedRouteIds={selectedRouteIds}
         onToggleRoute={handleToggleRoute}
       />
-    </div>
+    </DashboardScreen>
   )
 }

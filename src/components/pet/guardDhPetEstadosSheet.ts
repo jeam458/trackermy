@@ -1,5 +1,6 @@
 import type { PetEmotion } from '@/components/pet/guardDhPetTypes'
 import { ALL_PET_EMOTIONS } from '@/components/pet/guardDhPetTypes'
+import { PET_BRAND_ASSET_VERSION } from '@/lib/pet/petRuntimeConfig'
 
 /**
  * Biblioteca modular oficial — PNG `public/brand/guarddh-pet-estados-sheet.png`.
@@ -15,7 +16,7 @@ import { ALL_PET_EMOTIONS } from '@/components/pet/guardDhPetTypes'
  */
 export const PET_ESTADOS_SHEET_URL = '/brand/guarddh-pet-estados-sheet.png'
 
-export const PET_ROSTRO_SINGLE_URL = '/brand/patt-pet.png'
+export const PET_ROSTRO_SINGLE_URL = `/brand/patt-pet.png?v=${PET_BRAND_ASSET_VERSION}`
 
 export const PET_ESTADOS_SHEET_COLS = 7
 export const PET_ESTADOS_SHEET_ROWS = 3

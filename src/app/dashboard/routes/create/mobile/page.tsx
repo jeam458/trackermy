@@ -28,6 +28,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { tryPersistRouteIconFromLocalAi } from '@/lib/refineRouteIconWithLocalAi'
 import { cn } from '@/lib/utils'
 
@@ -42,6 +44,7 @@ export default function MobileRouteCreatePage() {
   const router = useRouter()
   const [user, setUser] = useState<User | null>(null)
   const [useMobileTracker, setUseMobileTracker] = useState<boolean | null>(null)
+  useDashboardPageContentReady(!!user)
   const [showTracker, setShowTracker] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -218,28 +221,48 @@ export default function MobileRouteCreatePage() {
     }
   }
 
-  // Cargando usuario
-  if (!user || useMobileTracker === null) {
+
+  const createMobileHeader = (
+    <DashboardAppTopBar
+      leading={
+        <button
+          type="button"
+          onClick={() => router.back()}
+          className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
+          aria-label="Volver"
+        >
+          <ArrowLeft size={20} aria-hidden />
+        </button>
+      }
+      center={
+        <DashboardAppTopBarHeading
+          title="Crear Nueva Ruta"
+          subtitle={
+            useMobileTracker === null
+              ? 'Selecciona el método de creación'
+              : 'Graba o completa tu ruta'
+          }
+        />
+      }
+      trailing={<DashboardAppTopBarTrailingCluster />}
+    />
+  )
+
+  if (!user) {
     return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <div className="text-center">
+      <DashboardScreen className="text-slate-100" contentMaxWidth="lg" header={createMobileHeader}>
+        <div className="flex min-h-[min(50vh,400px)] flex-col items-center justify-center py-16 text-center">
           <BrandSpinner className="mx-auto mb-4" size={40} />
           <p className="text-gray-400">Cargando...</p>
         </div>
-      </div>
+      </DashboardScreen>
     )
   }
 
-  // Mostrar selector de modo
   if (useMobileTracker === null) {
     return (
-      <div className="min-h-screen bg-gdh-page text-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full space-y-6">
-          <div className="text-center">
-            <h1 className="text-2xl font-bold text-white mb-2">Crear Nueva Ruta</h1>
-            <p className="text-gray-400">Selecciona el método de creación</p>
-          </div>
-
+      <DashboardScreen className="text-slate-100" contentMaxWidth="lg" header={createMobileHeader}>
+        <div className="mx-auto w-full max-w-md space-y-6 py-6">
           <div className="space-y-4">
             <button
               onClick={() => setUseMobileTracker(true)}
@@ -279,7 +302,7 @@ export default function MobileRouteCreatePage() {
             </button>
           </div>
         </div>
-      </div>
+      </DashboardScreen>
     )
   }
 
@@ -298,31 +321,12 @@ export default function MobileRouteCreatePage() {
     const hasTrackData = trackData.startPoint && trackData.endPoint && trackData.trackPoints.length > 0
 
     return (
-      <div className="min-h-screen bg-gdh-page text-slate-100">
-        {/* Header */}
-        <DashboardAppTopBar
-          leading={
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
-              aria-label="Volver"
-            >
-              <ArrowLeft size={20} aria-hidden />
-            </button>
-          }
-          center={
-            <DashboardAppTopBarHeading
-              title="Crear Ruta (Móvil)"
-              subtitle={
-                hasTrackData ? 'Completa la información' : 'Graba tu ruta con GPS'
-              }
-            />
-          }
-          trailing={<DashboardAppTopBarTrailingCluster />}
-        />
-
-        <main className="p-4 max-w-lg mx-auto space-y-4">
+      <DashboardScreen
+        className="text-slate-100"
+        contentMaxWidth="lg"
+        contentClassName="space-y-4"
+        header={createMobileHeader}
+      >
           {/* Errores */}
           {error && (
             <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg">
@@ -522,8 +526,7 @@ export default function MobileRouteCreatePage() {
               </div>
             </>
           )}
-        </main>
-      </div>
+    </DashboardScreen>
     )
   }
 

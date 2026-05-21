@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { usePetVisibility } from '@/hooks/usePetVisibility'
+import { useDashboardPageChrome } from '@/lib/dashboard/DashboardPageChromeContext'
 import { VoiceControlPanel, COACH_DOCK_CLUSTER_CLASS, COACH_HEADER_CLUSTER_CLASS } from '@/components/ui/VoiceControlPanel'
 import { RouteViewCoachCluster } from '@/components/ui/RouteViewCoachCluster'
 import { CoachNotification, type CoachEngagementHandlers } from '@/components/ui/CoachNotification'
@@ -66,6 +67,19 @@ import type { GuidePetMood } from '@/lib/pet/guidePetBridge'
 import { SIDEBAR_PET_SLOT_ID, MIN_GUIDE_THINKING_MS, type RiderMood, type RiderSignal, DASHBOARD_COACH_HEADER_SLOT_ID } from './types'
 import { buildAffectiveAugmentForLlm } from './helpers'
 import { isDashboardCoachHeaderSlotRoute } from '@/lib/dashboard/discoverCoachPaths'
+import {
+  fetchGuideContextCached,
+  guideContextSessionKey,
+  invalidateGuideContextCache,
+} from '@/lib/guide-ai/guideContextFetchCache'
+import {
+  isDashboardMainTabPath,
+  isAttemptReplayPath,
+  isRouteDetailViewPath,
+  NAV_COACH_CONTEXT_DEFER_MS,
+  NAV_COACH_LLM_DEFER_MS,
+  scheduleIdle,
+} from '@/lib/dashboard/dashboardNavPerf'
 import { useGuideReplaySignals } from './useGuideReplaySignals'
 
 /** Deja pintar la nueva ruta antes de Supabase/WebLLM (menos sensación de “traba” al navegar). */
@@ -236,7 +250,9 @@ export function DashboardRiderCore() {
   }, [guideLlmThinking])
 
   useEffect(() => {
-    void warmupGuideLlmEngine()
+    return scheduleIdle(() => {
+      void warmupGuideLlmEngine()
+    }, 3500)
   }, [])
 
   useEffect(() => {
@@ -298,6 +314,30 @@ export function DashboardRiderCore() {
   }, [])
   /** Evita un `auth.getUser()` extra dentro de `getContext` cuando ya tenemos metadata del turno de navegación. */
   const coachAuthMetadataRef = useRef<Record<string, unknown> | null>(null)
+  const guideContextLoadedKeyRef = useRef<string | null>(null)
+  const lastNavWarmupKeyRef = useRef<string | null>(null)
+
+  const fetchGuideContext = useCallback(
+    async (input: {
+      pathname: string
+      userId: string
+      routeId?: string | null
+      attemptId?: string | null
+    }) => {
+      const key = guideContextSessionKey(input)
+      return fetchGuideContextCached(key, () =>
+        provider.getContext({
+          ...input,
+          geo: approxGeo ?? undefined,
+          clientHints: petClientHints,
+          ...(coachAuthMetadataRef.current != null
+            ? { authMetadata: coachAuthMetadataRef.current }
+            : {}),
+        })
+      )
+    },
+    [provider, approxGeo, petClientHints]
+  )
 
   useEffect(() => {
     if (!userId) coachAuthMetadataRef.current = null
@@ -310,20 +350,15 @@ export function DashboardRiderCore() {
   const { sessionReplaySignalsRef, replayStructuralAtRef } = useGuideReplaySignals({
     pathname,
     userId,
-    provider,
-    approxGeo,
     contextualRouteId,
     contextualAttemptId,
     petClientHints,
-    runLlmReaction,
     setExternalEvent,
     setMessageVisible,
     pageGuideContextRef,
     affectiveWorldRef,
     lastSpokenAtRef,
     spokenTitlesRef,
-    viewEnteredAtRef,
-    coachAuthMetadataRef,
     coachTurnMemoryRef,
   })
 
@@ -473,7 +508,8 @@ export function DashboardRiderCore() {
     setIsLoadingPulse(true)
     setMessageVisible(true)
     clearGuidePetMood()
-    const t = window.setTimeout(() => setIsLoadingPulse(false), 820)
+    const pulseMs = isDashboardMainTabPath(pathname) ? 140 : 420
+    const t = window.setTimeout(() => setIsLoadingPulse(false), pulseMs)
     clearFollowupTimers()
     spokenTitlesRef.current = []
     coachTurnMemoryRef.current = []
@@ -481,8 +517,11 @@ export function DashboardRiderCore() {
     affectiveWorldRef.current.reset()
     didPulseGeoFixRef.current = false
     lastMapCanvasCoachAtRef.current = 0
+    guideContextLoadedKeyRef.current = null
+    lastNavWarmupKeyRef.current = null
+    if (userId) invalidateGuideContextCache(`${userId}|`)
     return () => window.clearTimeout(t)
-  }, [pathname, contextualRouteId, contextualAttemptId])
+  }, [pathname, contextualRouteId, contextualAttemptId, userId])
 
   useEffect(() => {
     if (!externalEvent) clearGuidePetMood()
@@ -861,40 +900,111 @@ export function DashboardRiderCore() {
   useEffect(() => {
     let cancelled = false
     clearFollowupTimers()
+    const sessionKey = viewKey
+    const mainTab = isDashboardMainTabPath(pathname)
+    const pLowerEarly = pathname.toLowerCase()
+    const onRouteDetailEarly = pLowerEarly.includes('/dashboard/routes/view')
+    const onAttemptStatsEarly = pLowerEarly.includes('/dashboard/routes/attempt-stats')
 
-    ;(async () => {
+    const pushWarmupOnce = (ctx: Parameters<typeof buildNavigationWarmup>[1]) => {
+      const richRouteWarmup = !onRouteDetailEarly || Boolean(ctx.routeDetailSummary)
+      if (lastNavWarmupKeyRef.current === sessionKey && !richRouteWarmup) return
+      if (richRouteWarmup) lastNavWarmupKeyRef.current = sessionKey
+      const warmup = buildNavigationWarmup(pathname, ctx)
+      setExternalEvent({
+        mood: warmup.mood,
+        title: warmup.title,
+        subtitle: warmup.subtitle,
+        duration:
+          onRouteDetailEarly || onAttemptStatsEarly || isAttemptReplayPath(pathname)
+            ? 6400
+            : mainTab
+              ? 3600
+              : 4400,
+        source: 'navigation',
+        toastType: warmup.toastType,
+      })
+      publishGuidePetMood({ petMood: 'analyzing', message: warmup.subtitle })
+      setMessageVisible(true)
+    }
+
+    const alreadyLoaded =
+      guideContextLoadedKeyRef.current === sessionKey && pageGuideContextRef.current != null
+
+    if (!alreadyLoaded) {
+      const cachedCtx = pageGuideContextRef.current
+      if (cachedCtx) {
+        pushWarmupOnce({
+          riderDisplayName: cachedCtx.riderDisplayName,
+          currentRoute: cachedCtx.currentRoute ?? null,
+          routeTrackPointCount: cachedCtx.routeTrackPointCount ?? null,
+          routeDetailSummary: cachedCtx.routeDetailSummary ?? null,
+          rankingSummary: cachedCtx.rankingSummary ?? null,
+          attemptSummary: cachedCtx.attemptSummary ?? null,
+          weeklyKm: cachedCtx.weeklyKm,
+          topRouteName: cachedCtx.topRouteName,
+          topRouteKm: cachedCtx.topRouteKm,
+          recentTriumph: cachedCtx.recentTriumph,
+          fatigue: cachedCtx.fatigue,
+          aggregateCoachInsights: cachedCtx.aggregateCoachInsights ?? null,
+        })
+      } else {
+        pushWarmupOnce({
+          riderDisplayName: null,
+          currentRoute: null,
+          routeTrackPointCount: null,
+          attemptSummary: null,
+          weeklyKm: null,
+          topRouteName: null,
+          topRouteKm: null,
+          recentTriumph: false,
+          fatigue: false,
+          aggregateCoachInsights: null,
+        })
+      }
+    }
+
+    affectiveWorldRef.current.ingestAppTrigger(inferNavTriggerFromPathname(pathname), { pathname })
+
+    if (alreadyLoaded) {
+      return () => {
+        cancelled = true
+        clearFollowupTimers()
+      }
+    }
+
+    const cancelDeferred = scheduleIdle(() => {
+      void (async () => {
       try {
-        await yieldToPaint()
-        if (cancelled) return
+        if (cancelled || currentViewKeyRef.current !== sessionKey) return
         const supabase = createClient()
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
-        if (!user) return
-        if (cancelled) return
-        setUserId(user.id)
-        coachAuthMetadataRef.current =
-          user.user_metadata && typeof user.user_metadata === 'object'
-            ? (user.user_metadata as Record<string, unknown>)
-            : {}
+        let activeUserId = userId
+        if (!activeUserId) {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser()
+          if (!user) return
+          if (cancelled || currentViewKeyRef.current !== sessionKey) return
+          activeUserId = user.id
+          setUserId(user.id)
+          coachAuthMetadataRef.current =
+            user.user_metadata && typeof user.user_metadata === 'object'
+              ? (user.user_metadata as Record<string, unknown>)
+              : {}
+        }
 
-        const onRouteDetail = pathname.toLowerCase().includes('/dashboard/routes/view')
-        const onAttemptStats = pathname.toLowerCase().includes('/dashboard/routes/attempt-stats')
-        const ctx = (await provider.getContext({
+        const onRouteDetail = onRouteDetailEarly
+        const onAttemptStats = onAttemptStatsEarly
+        const ctx = (await fetchGuideContext({
           pathname,
-          userId: user.id,
-          geo: approxGeo ?? undefined,
+          userId: activeUserId,
           routeId: contextualRouteId,
           attemptId: contextualAttemptId || undefined,
-          clientHints: petClientHints,
-          authMetadata: coachAuthMetadataRef.current,
         })) as GuideContext
-        if (cancelled) return
+        if (cancelled || currentViewKeyRef.current !== sessionKey) return
 
+        guideContextLoadedKeyRef.current = sessionKey
         pageGuideContextRef.current = ctx
-        affectiveWorldRef.current.ingestAppTrigger(inferNavTriggerFromPathname(pathname), {
-          pathname,
-        })
         setSignal({
           recentTriumph: ctx.recentTriumph,
           fatigue: ctx.fatigue,
@@ -905,23 +1015,15 @@ export function DashboardRiderCore() {
           approxLng: ctx.approxLng ?? null,
         })
 
-        const warmup = buildNavigationWarmup(pathname, ctx)
-        setExternalEvent({
-          mood: warmup.mood,
-          title: warmup.title,
-          subtitle: warmup.subtitle,
-          duration: onRouteDetail || onAttemptStats ? 6400 : 4400,
-          source: 'navigation',
-          toastType: warmup.toastType,
-        })
+        pushWarmupOnce(ctx)
         publishGuidePetMood({
           petMood:
             inferPetMoodFromAttemptSummary(ctx.attemptSummary) ??
             inferPetMoodFromCurrentRoute(ctx.currentRoute, ctx.routeTrackPointCount ?? null) ??
             'analyzing',
-          message: warmup.subtitle,
         })
-        setMessageVisible(true)
+
+        if (mainTab || isRouteDetailViewPath(pathname) || isAttemptReplayPath(pathname)) return
 
         const navEvent: GuideUiEvent = {
           type: 'navigation',
@@ -933,8 +1035,11 @@ export function DashboardRiderCore() {
           pathname,
           label: navEvent.label,
         })
-        const llmSessionKey = viewKey
-        void (async () => {
+        const llmSessionKey = sessionKey
+
+        const runNavLlm = () => {
+          if (cancelled || currentViewKeyRef.current !== llmSessionKey) return
+          void (async () => {
           try {
             const reaction = await runLlmReaction(() =>
               generateGuideReactionWithLightLlm({
@@ -980,12 +1085,9 @@ export function DashboardRiderCore() {
             spokenTitlesRef.current = [reaction.title.trim().toLowerCase()]
 
             const shouldProgressiveTalk =
-              pLower.includes('/dashboard/routes/view') ||
-              pLower.includes('/dashboard/routes/attempt-') ||
-              onActivity ||
+              (pLower.includes('/dashboard/routes/attempt-') && !pLower.includes('attempt-replay')) ||
               onRanking ||
-              onNotifications ||
-              onDashboardHome
+              onNotifications
             if (shouldProgressiveTalk) {
               clearFollowupTimers()
               const delays = onRouteDetail
@@ -994,15 +1096,11 @@ export function DashboardRiderCore() {
                   ? [4000, 8000, 12000, 16800, 22000, 28000]
                   : pLower.includes('/dashboard/routes/attempt-')
                     ? [7000, 15000]
-                    : onActivity
-                      ? [4200, 9000, 15000, 21000]
                       : onRanking
                         ? [4800, 11000, 17000]
                         : onNotifications
                           ? [4000, 9500]
-                          : onDashboardHome
-                            ? [5200, 12000, 18500]
-                            : [7000, 15000]
+                          : [7000, 15000]
               for (let i = 0; i < delays.length; i += 1) {
                 const timerId = window.setTimeout(() => {
                   void (async () => {
@@ -1140,6 +1238,9 @@ export function DashboardRiderCore() {
             /* WebLLM opcional: warmup ya mostró valor */
           }
         })()
+        }
+
+        scheduleIdle(runNavLlm, NAV_COACH_LLM_DEFER_MS)
       } catch {
         const emptyCtx = {
           pathname,
@@ -1181,12 +1282,14 @@ export function DashboardRiderCore() {
         setMessageVisible(true)
       }
     })()
+    }, mainTab ? NAV_COACH_CONTEXT_DEFER_MS : 350)
 
     return () => {
       cancelled = true
+      cancelDeferred()
       clearFollowupTimers()
     }
-  }, [pathname, provider, approxGeo, contextualRouteId, viewKey, petClientHints])
+  }, [pathname, fetchGuideContext, contextualRouteId, viewKey, userId])
 
   useEffect(() => {
     if (!userId) return
@@ -1481,7 +1584,7 @@ export function DashboardRiderCore() {
 
   /** Grabación: pet abajo a la izquierda para no cubrir botones/texto del header. */
   const recordBottomDock = pathname.includes('/dashboard/routes/record')
-  /** Ficha de ruta: dock inferior izquierdo para no tapar título, edición ni mapa. */
+  /** Ficha de ruta: dock inferior izquierdo si no hay slot de cabecera. */
   const routeViewCoachDock = pathname.includes('/dashboard/routes/view')
   /** Resto del dashboard: dock inferior (no compite con cabeceras sticky ni con el FAB del nav). */
   const floatingMainCoachDock = !recordBottomDock && !routeViewCoachDock
@@ -1525,6 +1628,8 @@ export function DashboardRiderCore() {
      coachEngagement,
    }
 
+  const { contentReady: pageContentReady } = useDashboardPageChrome()
+
    if (recordBottomDock) {
      return (
        <div className={recordCoachShellClass}>
@@ -1533,25 +1638,19 @@ export function DashboardRiderCore() {
      )
    }
 
+  if (!pageContentReady) {
+    return null
+  }
+
   const coachInHeader =
     wantsHeaderCoach && !!headerCoachSlotEl && !voiceCoach.hidden && !sidebarOpen
 
-  const routeViewBottomDockEl =
-    routeViewCoachDock && !coachInHeader && !voiceCoach.hidden && !sidebarOpen ? (
-      <div className={routeViewCoachShellClass}>
-        <RouteViewCoachCluster
-          {...commonCoachNotificationProps}
-          layout="docked"
-          showRouteViewMenu={showRouteViewMenu}
-          sidebarOpen={sidebarOpen}
-          openSidebar={openSidebar}
-          voiceCoach={voiceCoach}
-        />
-      </div>
-    ) : null
-
   const coachHandFloating =
-    !coachInHeader && !recordBottomDock && !routeViewCoachDock && !voiceCoach.hidden && !sidebarOpen ? (
+    !coachInHeader &&
+    !recordBottomDock &&
+    !routeViewCoachDock &&
+    !voiceCoach.hidden &&
+    !sidebarOpen ? (
       <div className={floatingCoachShellClass}>
         <div className={`${COACH_DOCK_CLUSTER_CLASS} pointer-events-auto`}>
           <CoachNotification
@@ -1604,7 +1703,6 @@ export function DashboardRiderCore() {
     <>
       {petPortal}
       {headerCoachPortal}
-      {routeViewBottomDockEl}
       {coachHandFloating}
     </>
   )

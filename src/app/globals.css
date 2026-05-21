@@ -137,6 +137,117 @@ body {
   z-index: 3;
 }
 
+/* Marcador ciclista replay: vertical en mapa 3D (no plano en el suelo). */
+.map-terrain-replay .maplibregl-marker {
+  z-index: 6;
+}
+.map-terrain-replay .replay-cyclist-3d {
+  transform-origin: center bottom;
+  will-change: transform;
+}
+
+/* Replay 3D: atribución compacta (solo «i» hasta expandir). */
+.map-terrain-replay .maplibregl-ctrl-bottom-left {
+  left: 4px;
+  bottom: 4px;
+}
+.map-terrain-replay .maplibregl-ctrl-attrib.maplibregl-compact {
+  margin: 0 !important;
+  min-height: 24px !important;
+  min-width: 24px !important;
+  max-width: 28px !important;
+  overflow: hidden !important;
+  background: color-mix(in srgb, var(--gdh-page) 92%, transparent) !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+.map-terrain-replay .maplibregl-ctrl-attrib:not(.maplibregl-compact-show) .maplibregl-ctrl-attrib-inner {
+  display: none !important;
+}
+.map-terrain-replay .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  max-width: min(92vw, 420px) !important;
+}
+.map-terrain-replay .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-inner {
+  display: block !important;
+  font-size: 10px !important;
+  color: var(--gdh-text-muted) !important;
+}
+
+@keyframes replay-cyclist-wheel {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes replay-cyclist-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes replay-cyclist-pedal {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes replay-cyclist-bob-3d {
+  0%,
+  100% {
+    transform: translateY(0) translateZ(0);
+  }
+  50% {
+    transform: translateY(-2px) translateZ(2px);
+  }
+}
+@keyframes replay-cyclist-crank {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes replay-cyclist-leg-l {
+  0%,
+  100% {
+    transform: rotate(-18deg);
+    transform-origin: 20px 34px;
+  }
+  50% {
+    transform: rotate(22deg);
+    transform-origin: 20px 34px;
+  }
+}
+@keyframes replay-cyclist-leg-r {
+  0%,
+  100% {
+    transform: rotate(22deg);
+    transform-origin: 24px 34px;
+  }
+  50% {
+    transform: rotate(-18deg);
+    transform-origin: 24px 34px;
+  }
+}
+
+.replay-cyclist-3d .replay-cyclist-body {
+  transform-style: preserve-3d;
+}
+
+@keyframes replay-confetti-burst {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--confetti-dx, 30vw), 18vh) rotate(540deg);
+    opacity: 0;
+  }
+}
+
 .map-dark-ui .leaflet-control-zoom a {
   background: var(--gdh-card-inner) !important;
   color: var(--foreground) !important;
@@ -288,6 +399,14 @@ body {
 /* ------------------------------------------------------------ */
 .gdh-immersive-page {
   position: relative;
+  background:
+    radial-gradient(65rem 35rem at 16% -6%, color-mix(in srgb, var(--gdh-brand) 7%, transparent), transparent 62%),
+    radial-gradient(58rem 33rem at 92% 6%, var(--gdh-trail-soft), transparent 58%),
+    linear-gradient(180deg, var(--gdh-canvas-2) 0%, var(--gdh-canvas) 100%);
+}
+
+/** Splash/bootstrap: mismo fondo que immersive, sin `position` (no anula `fixed`). */
+.gdh-initial-load-screen {
   background:
     radial-gradient(65rem 35rem at 16% -6%, color-mix(in srgb, var(--gdh-brand) 7%, transparent), transparent 62%),
     radial-gradient(58rem 33rem at 92% 6%, var(--gdh-trail-soft), transparent 58%),

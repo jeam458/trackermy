@@ -10,7 +10,7 @@ const SelectedRoutePreviewMap = dynamic(
   { ssr: false, loading: () => <div className="h-32 rounded-xl border border-white/10 bg-gdh-card flex items-center justify-center text-sm text-slate-500">Cargando vista previa del mapa…</div> }
 )
 
-const PROXIMITY_START_M = 100
+import { ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M } from '@/lib/routeAttemptConstants'
 
 export function RouteSetupPanel({
   open,
@@ -161,12 +161,12 @@ export function RouteSetupPanel({
               </div>
               <SelectedRoutePreviewMap route={selectedRouteForPreview} className="h-40 w-full overflow-hidden rounded-xl border border-white/10" />
               <p className="text-xs text-slate-400">
-                Debes estar a ≤ {PROXIMITY_START_M} m del inicio para poder{' '}
+                Debes estar a ≤ {ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M} m del inicio para poder{' '}
                 <span className="text-slate-200">Iniciar ruta</span>.
                 {distanceToStartM != null && (
                   <> Ahora: <strong className="text-gdh-brand-highlight">{Math.round(distanceToStartM)} m</strong></>
                 )}
-                {distanceToStartM != null && distanceToStartM > PROXIMITY_START_M && (
+                {distanceToStartM != null && distanceToStartM > ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M && (
                   <span className="block pt-1 text-amber-200/90">Acércate al punto de salida o elige otra ruta.</span>
                 )}
               </p>

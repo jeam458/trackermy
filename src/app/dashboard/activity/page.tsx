@@ -12,6 +12,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { cn } from '@/lib/utils'
 import { ActivityCalendarMonth, type ActivityCalendarEntry } from '@/components/activity/ActivityCalendarMonth'
@@ -201,6 +203,7 @@ export default function ActivityPage() {
   const [allAttempts, setAllAttempts] = useState<AttemptRow[]>([])
   const [selectedWeekStart, setSelectedWeekStart] = useState(() => mondayStartLocal(new Date()))
   const [routeNameMap, setRouteNameMap] = useState<Map<string, string>>(() => new Map())
+  const [publicRouteIds, setPublicRouteIds] = useState<Set<string>>(() => new Set())
   const [userId, setUserId] = useState<string | null>(null)
   const [rankRows, setRankRows] = useState<Array<{ routeId: string; routeName: string; rank: number; time: number }>>([])
   const [community, setCommunity] = useState<CommunityItem[]>([])
@@ -208,6 +211,8 @@ export default function ActivityPage() {
   const [communityLoading, setCommunityLoading] = useState(false)
   const [calendarEntries, setCalendarEntries] = useState<ActivityCalendarEntry[]>([])
   const supabase = useMemo(() => createClient(), [])
+
+  useDashboardPageContentReady(!loading)
 
   const derived = useMemo(
     () => computeActivityWeekDerived(allAttempts, selectedWeekStart, routeNameMap, messages),
@@ -247,12 +252,18 @@ export default function ActivityPage() {
             .eq('user_id', user.id)
             .order('completed_at', { ascending: false })
             .limit(200),
-          supabase.from('routes').select('id, name'),
+          supabase.from('routes').select('id, name, is_public'),
         ])
         if (cancelled) return
         const attempts = (myAttempts || []) as AttemptRow[]
         const names = new Map<string, string>((routeNames || []).map((r) => [String(r.id), String(r.name)]))
-
+        setPublicRouteIds(
+          new Set(
+            (routeNames || [])
+              .filter((r) => Boolean(r.is_public))
+              .map((r) => String(r.id))
+          )
+        )
         setRouteNameMap(names)
         setAllAttempts(attempts)
         setCalendarEntries(
@@ -289,6 +300,7 @@ export default function ActivityPage() {
         if (!cancelled) setRankLoading(true)
         const ranks = await Promise.all(
           Array.from(d.bestByRoute.values())
+            .filter((a) => publicRouteIds.has(a.route_id) && a.is_public !== false)
             .slice(0, 5)
             .map(async (a) => {
               const { count: faster } = await supabase
@@ -316,7 +328,7 @@ export default function ActivityPage() {
     return () => {
       cancelled = true
     }
-  }, [allAttempts, selectedWeekStart, routeNameMap, supabase, messages])
+  }, [allAttempts, selectedWeekStart, routeNameMap, publicRouteIds, supabase, messages])
 
   useEffect(() => {
     let cancelled = false
@@ -424,17 +436,11 @@ export default function ActivityPage() {
     }
   }, [userId, allAttempts, selectedWeekStart, routeNameMap, supabase, messages])
 
-  if (loading) {
-    return (
-      <div className="gdh-immersive-page min-h-screen text-slate-100 pb-24 flex items-center justify-center">
-        <BrandLogoLoader label={messages.activity.loadingLabel} compact showRing />
-      </div>
-    )
-  }
-
   return (
-    <div className="gdh-immersive-page min-h-screen text-slate-100 pb-24">
-      <DashboardAppTopBar
+    <DashboardPageShell
+      className="gdh-immersive-page text-slate-100"
+      header={
+        <DashboardAppTopBar
         leading={
           <AnimeIconButton
             label="Menú"
@@ -448,19 +454,26 @@ export default function ActivityPage() {
           <DashboardAppTopBarHeading
             title={messages.activity.pageTitle}
             subtitle={
-              <>
-                <p>{messages.activity.pageSubtitle}</p>
-                <p className="font-medium text-gdh-brand-highlight/90">
+              loading ? (
+                <span className="text-slate-500">{messages.activity.loadingLabel}</span>
+              ) : (
+                <span>
                   {interpolate(messages.activity.weekKmSummary, { km: derived.weeklyKm.toFixed(2) })}
-                </p>
-              </>
+                </span>
+              )
             }
           />
         }
         trailing={<DashboardAppTopBarTrailingCluster />}
-      />
-
-      <div className="p-4 space-y-5 max-w-lg mx-auto">
+        />
+      }
+    >
+      {loading ? (
+        <div className="flex min-h-[min(70dvh,32rem)] flex-col items-center justify-center py-16">
+          <BrandLogoLoader label={messages.activity.loadingLabel} compact showRing />
+        </div>
+      ) : (
+      <div className="space-y-5">
         <div className="rounded-3xl border border-gdh-brand/25 bg-gradient-to-b from-gdh-brand/12 via-gdh-canvas-2 to-gdh-canvas p-4 shadow-[0_0_40px_rgba(227,120,69,0.1)] gdh-immersive-panel">
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-gdh-brand-highlight/90 mb-2">
             {messages.activity.calendarHeroEyebrow}
@@ -495,7 +508,7 @@ export default function ActivityPage() {
         </section>
 
         <section className="rounded-2xl border border-white/10 bg-gdh-card p-4 shadow-xl gdh-immersive-panel">
-          <p className="text-2xl text-slate-200 mb-3">{messages.activity.trendSectionTitle}</p>
+          <p className="mb-2 truncate text-sm font-semibold text-slate-200">{messages.activity.trendSectionTitle}</p>
           <ActivityTrendChart points={derived.trend} />
         </section>
 
@@ -503,13 +516,13 @@ export default function ActivityPage() {
           <div className="p-3 text-center">
             <p className="text-[10px] uppercase text-slate-400 font-semibold">{messages.activity.statMaxSpeedLabel}</p>
             <p className="text-4xl font-black text-white mt-1">
-              {Math.round(derived.maxSpeedKmh)} <span className="text-xl font-semibold text-slate-300">{messages.common.speedUnit}</span>
+              {Math.round(derived.maxSpeedKmh)} <span className="text-sm font-semibold text-slate-300">{messages.common.speedUnit}</span>
             </p>
           </div>
           <div className="p-3 text-center border-l border-white/10">
             <p className="text-[10px] uppercase text-slate-400 font-semibold">{messages.activity.statAvgSpeedLabel}</p>
             <p className="text-4xl font-black text-white mt-1">
-              {Math.round(derived.avgSpeedKmh)} <span className="text-xl font-semibold text-slate-300">{messages.common.speedUnit}</span>
+              {Math.round(derived.avgSpeedKmh)} <span className="text-sm font-semibold text-slate-300">{messages.common.speedUnit}</span>
             </p>
           </div>
           <div className="p-3 text-center border-l border-white/10">
@@ -548,7 +561,7 @@ export default function ActivityPage() {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-gdh-brand-highlight font-semibold leading-tight uppercase tracking-wide">{item.title}</p>
-                <p className="text-2xl text-white leading-tight">{item.route}</p>
+                <p className="truncate text-sm font-semibold leading-tight text-white">{item.route}</p>
                 <p className="text-sm text-slate-400">{item.time}</p>
               </div>
               <ChevronRight className="text-slate-500 shrink-0" size={18} />
@@ -651,6 +664,7 @@ export default function ActivityPage() {
           {messages.activity.weeklyRankingCta}
         </Link>
       </div>
-    </div>
+      )}
+    </DashboardPageShell>
   )
 }

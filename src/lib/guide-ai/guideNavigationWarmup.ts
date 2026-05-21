@@ -1,5 +1,6 @@
 import type { GuideContext } from '@/lib/guide-ai/types'
 import { coachVosFirstName } from '@/lib/guide-ai/riderCoachDisplayName'
+import { buildRouteViewWarmupDetail } from '@/lib/guide-ai/guideRouteViewWarmupCopy'
 import type { RiderGuideMood, RiderGuideToastType } from '@/lib/riderGuide'
 
 type WarmupCtx = Pick<
@@ -7,6 +8,8 @@ type WarmupCtx = Pick<
   | 'riderDisplayName'
   | 'currentRoute'
   | 'routeTrackPointCount'
+  | 'routeDetailSummary'
+  | 'rankingSummary'
   | 'attemptSummary'
   | 'weeklyKm'
   | 'topRouteName'
@@ -21,12 +24,6 @@ export type NavigationWarmup = {
   title: string
   subtitle: string
   toastType: RiderGuideToastType
-}
-
-function oneLineDescription(raw: string | null | undefined, max = 86): string {
-  const t = (raw || '').trim().replace(/\s+/g, ' ')
-  if (!t) return ''
-  return t.length <= max ? t : `${t.slice(0, max - 1)}…`
 }
 
 /**
@@ -51,30 +48,28 @@ export function buildNavigationWarmup(pathname: string, ctx: WarmupCtx): Navigat
 
   if (p.includes('/dashboard/routes/view')) {
     const routeBit = routeLabel ? `“${routeLabel}”` : 'esta ruta'
-    const el =
-      ctx.currentRoute?.elevationGainM != null && Number.isFinite(Number(ctx.currentRoute.elevationGainM))
-        ? Math.round(Number(ctx.currentRoute.elevationGainM))
-        : null
-    const pts =
-      ctx.routeTrackPointCount != null && ctx.routeTrackPointCount > 0 ? ctx.routeTrackPointCount : null
-    const desc = oneLineDescription(ctx.currentRoute?.description ?? null, 72)
-    const metricParts: string[] = []
-    if (km != null) metricParts.push(`${km.toFixed(1)} km`)
-    if (el != null && el > 0) metricParts.push(`+${el} m desnivel`)
-    if (diff) metricParts.push(diff)
-    if (pts != null) metricParts.push(`${pts} pts trazado`)
-    const metricLine = metricParts.length ? metricParts.join(' · ') : ''
-    const detail = [metricLine, desc].filter(Boolean).join(' — ')
+    const detail = buildRouteViewWarmupDetail(ctx)
+    const cta = 'Revisá el mapa; cuando estés listo, Iniciar recorrido.'
     return {
       mood: 'focus',
       title: nick ? `${nick}, ${routeLabel || 'detalle de ruta'}` : routeLabel || 'Detalle de ruta',
-      subtitle: detail
-        ? nick
-          ? `Ficha: ${detail}. Cuando quieras, Iniciar recorrido.`
-          : `${detail}. Revisá el mapa y arrancá cuando estés listo.`
-        : nick
-          ? `Abrimos ${routeBit}; en un momento sintetizo la ficha.`
-          : `Abrimos ${routeBit}; sintetizo la ficha.`,
+      subtitle: detail ? `${detail} — ${cta}` : nick ? `Abrimos ${routeBit}; cargando ficha…` : `Abrimos ${routeBit}; cargando ficha…`,
+      toastType: 'info',
+    }
+  }
+  if (p.includes('/dashboard/routes/attempt-replay')) {
+    const a = ctx.attemptSummary
+    const routeName = ctx.currentRoute?.name?.trim() || a?.routeName?.trim() || 'tu bajada'
+    const bits: string[] = []
+    if (a?.distanceKm != null) bits.push(`${a.distanceKm} km`)
+    if (a?.maxSpeedKmh != null) bits.push(`máx ${a.maxSpeedKmh} km/h`)
+    if (a?.avgSpeedKmh != null) bits.push(`media ${a.avgSpeedKmh} km/h`)
+    if (a) bits.push(formatAttemptClock(a.totalTimeSec))
+    const intro = bits.length ? bits.join(' · ') : 'Replay listo'
+    return {
+      mood: 'focus',
+      title: nick ? `${nick}, línea en mapa` : routeName.slice(0, 40),
+      subtitle: `${intro}. Dale play: te marco tramos (plano, bajada, curva) con tu velocidad y qué podrías hacer distinto.`,
       toastType: 'info',
     }
   }

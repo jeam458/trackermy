@@ -19,8 +19,13 @@ import {
   type GuidePetMood,
 } from '@/lib/pet/guidePetBridge'
 import { buildNavigationWarmup } from '@/lib/guide-ai/guideNavigationWarmup'
+import { buildRouteViewWarmupDetail } from '@/lib/guide-ai/guideRouteViewWarmupCopy'
+import { buildReplayLiveCoachMessage } from '@/lib/guide-ai/replayLiveCoach'
+import { replayCoachSyncFromSignals } from '@/lib/guide-ai/replayCoachSync'
 import { coachVosFirstName } from '@/lib/guide-ai/riderCoachDisplayName'
 import { buildReplayCoachSnapshot } from '@/lib/guide-ai/guideReplayCoachSnapshot'
+import { getReplaySegmentPlan } from '@/lib/replay/replaySegmentPlanClient'
+import { replayCoachTitleForSegment, segmentEntryAtElapsed } from '@/lib/rideSegmentCoach'
 import type {
   GuideContext,
   GuideInteractionSessionHint,
@@ -192,26 +197,16 @@ function buildDataHeavyFallback(ctx: GuideContext): GuideReaction | null {
   }
   if (!p.includes('/dashboard/routes/view') || !ctx.currentRoute) return null
   const cr = ctx.currentRoute
-  const bits: string[] = []
-  if (cr.distanceKm != null && Number.isFinite(Number(cr.distanceKm))) bits.push(`${Number(cr.distanceKm).toFixed(1)} km`)
-  if (cr.elevationGainM != null && Number.isFinite(Number(cr.elevationGainM)) && Number(cr.elevationGainM) > 0) {
-    bits.push(`+${Math.round(Number(cr.elevationGainM))} m desnivel`)
-  }
-  if (cr.difficulty?.trim()) bits.push(String(cr.difficulty).trim())
-  if (ctx.routeTrackPointCount != null && ctx.routeTrackPointCount > 0) {
-    bits.push(`${ctx.routeTrackPointCount} pts GPS`)
-  }
-  const desc = (cr.description || '').trim().replace(/\s+/g, ' ')
-  const descShort = desc ? (desc.length > 58 ? `${desc.slice(0, 57)}…` : desc) : ''
-  const subtitle = [bits.join(' · '), descShort].filter(Boolean).join(' — ').slice(0, 90)
+  const detail = buildRouteViewWarmupDetail(ctx, 220)
+  const subtitle = (detail || `Ficha ${cr.name}`).slice(0, 220)
   const nick = coachVosFirstName(ctx.riderDisplayName)
   const titleCore = cr.name.trim().slice(0, 40)
   const title = nick ? `${nick} · ${titleCore}` : titleCore
   return {
     mood: 'focus',
     title: title.slice(0, 48),
-    subtitle: subtitle || `Ficha ${cr.name}`.slice(0, 90),
-    duration: 5400,
+    subtitle,
+    duration: 6400,
   }
 }
 
@@ -234,7 +229,8 @@ function buildReplayCoachFallback(
   const p = ctx.pathname.toLowerCase()
   if (!p.includes('attempt-replay')) return null
   const last = lastReplayTelemetrySample(sessionReplay)
-  const snap = buildReplayCoachSnapshot(sessionReplay, ctx)
+  const segmentPlan = ctx.attemptId ? getReplaySegmentPlan(ctx.attemptId) : null
+  const snap = buildReplayCoachSnapshot(sessionReplay, ctx, segmentPlan)
 
   const fmtT = (sec: number) => {
     const m = Math.floor(sec / 60)
@@ -339,6 +335,14 @@ function buildReplayCoachFallback(
   }
 
   if (!last && !a) return null
+
+  const segEntry =
+    segmentPlan && last ? segmentEntryAtElapsed(segmentPlan, last.elapsed_sec) : null
+  if (segEntry) {
+    const title = replayCoachTitleForSegment(segEntry).slice(0, 56)
+    const subtitle = [segEntry.narration_es, metrics].filter(Boolean).join(' ').slice(0, REPLAY_COACH_SUBTITLE_CAP)
+    return { mood: 'guide', title, subtitle, duration: 6800 }
+  }
 
   const title = replayCoachMomentTitle(snap, typeof v === 'number' && Number.isFinite(v) ? v : null).slice(0, 56)
   const body = [tip.trim(), metrics].filter(Boolean).join(' ')
@@ -578,6 +582,31 @@ export async function generateGuideReactionWithLightLlm(input: {
     sessionHint,
     coachTurnMemory,
   } = input
+  const pPath = context.pathname.toLowerCase()
+  if (
+    pPath.includes('attempt-replay') &&
+    (event.label === 'interactive:replay_coach_tick' ||
+      String(event.label || '').startsWith('replay:') ||
+      String(event.label || '').startsWith('interactive:replay_followup'))
+  ) {
+    const plan = context.attemptId ? getReplaySegmentPlan(context.attemptId) : null
+    const sync = replayCoachSyncFromSignals(sessionReplaySignals)
+    const instant = sync ? buildReplayLiveCoachMessage(context, sync, plan) : null
+    if (instant) {
+      return finalizeGuideReaction(
+        {
+          mood: instant.mood,
+          title: instant.title,
+          subtitle: instant.subtitle,
+          duration: instant.duration,
+        },
+        undefined,
+        null,
+        context
+      )
+    }
+  }
+
   if (!canRunLocalLlm()) {
     return finalizeGuideReaction(
       fallbackReaction(context, event, sessionReplaySignals),

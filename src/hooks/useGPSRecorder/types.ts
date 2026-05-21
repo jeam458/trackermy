@@ -43,6 +43,15 @@ export interface RecordingOptions {
   routeAttemptGates: RouteAttemptGatesConfig | null
   liveKalmanEnabled: boolean
   hardRejectAccuracyM: number
+  /** Proyecta puntos grabados a la polilínea de la ruta publicada si el GPS está a ≤ N m (intento). */
+  liveReferenceSnapMaxM: number
+  /** HMM en vivo sobre segmentos de la ruta publicada (ventana deslizante). */
+  liveReferenceHmmEnabled: boolean
+  liveReferenceHmmWindow: number
+  /** Kalman en vivo con R según `coords.accuracy`. */
+  kalmanAccuracyWeighted: boolean
+  /** Tras `stopRecording()` con puntos listos (manual, meta automática, etc.). */
+  onRecordingStopped?: (points: MapPoint[]) => void
 }
 
 export interface RecordingState {
@@ -60,6 +69,8 @@ export interface RecordingState {
   distanceMetersToStart: number | null
   distanceMetersToEnd: number | null
   routeAttemptGateTiming: RouteAttemptGateTiming | null
+  /** true tras cruzar la línea de salida en un intento sobre ruta publicada. */
+  startGateCrossed: boolean
 }
 
 export interface StopRecordingOptions {

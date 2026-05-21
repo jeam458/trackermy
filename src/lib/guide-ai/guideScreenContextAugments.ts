@@ -11,6 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { parseReplayGpsPoints } from '@/lib/attemptReplayGps'
 import { inferScreenKind } from '@/lib/guide-ai/guideInteractionCatalog'
 import { fetchMaintenanceHintsForPrimaryBike } from '@/lib/guide-ai/guideMaintenanceCatalog'
+import { fetchGuideRouteDetailSummary } from '@/lib/guide-ai/guideRouteDetailSummary'
 import type {
   GuideActivitySummary,
   GuideContext,
@@ -86,6 +87,7 @@ export async function augmentGuideContextForScreen(
     Pick<
       GuideContext,
       | 'rankingSummary'
+      | 'routeDetailSummary'
       | 'replaySummary'
       | 'profileSummary'
       | 'activitySummary'
@@ -99,6 +101,7 @@ export async function augmentGuideContextForScreen(
     Pick<
       GuideContext,
       | 'rankingSummary'
+      | 'routeDetailSummary'
       | 'replaySummary'
       | 'profileSummary'
       | 'activitySummary'
@@ -206,6 +209,16 @@ export async function augmentGuideContextForScreen(
       myBestInLoadedLeaderboardTop: myBestInLeaderboard,
     }
     out.rankingSummary = ranking
+  }
+
+  if (sk === 'route_detail' && ctx.routeId) {
+    const { routeDetailSummary, rankingSummary } = await fetchGuideRouteDetailSummary(
+      supabase,
+      userId,
+      ctx.routeId
+    )
+    out.routeDetailSummary = routeDetailSummary
+    out.rankingSummary = rankingSummary
   }
 
   if (sk === 'profile') {

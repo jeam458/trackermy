@@ -4,13 +4,16 @@ import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/core/infrastructure/supabase/client'
+import { SegmentedButton, mobileStyles } from '@/components/ui/mobile-primitives'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import {
-  MobileHeaderShell,
-  MobileMain,
-  MobileScreen,
-  SegmentedButton,
-  mobileStyles,
-} from '@/components/ui/mobile-primitives'
+  DashboardAppTopBar,
+  DashboardAppTopBarHeading,
+  DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
+  DashboardAppTopBarTrailingCluster,
+} from '@/app/dashboard/components/DashboardAppTopBar'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
+import { cn } from '@/lib/utils'
 import {
   Trophy,
   ArrowLeft,
@@ -118,6 +121,7 @@ function RouteRankingContent() {
   const [route, setRoute] = useState<RouteData | null>(null)
   const [ranking, setRanking] = useState<RankingEntry[]>([])
   const [loading, setLoading] = useState(true)
+  useDashboardPageContentReady(!loading && !!routeId)
   const [page, setPage] = useState(0)
   const [hasMore, setHasMore] = useState(true)
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
@@ -292,22 +296,6 @@ function RouteRankingContent() {
     setMyRank(null)
   }, [mode, routeId])
 
-  if (!routeId) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center p-6 text-center text-slate-400">
-        <p>Falta el id de la ruta (?id=…)</p>
-      </div>
-    )
-  }
-
-  if (loading && ranking.length === 0) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <BrandLogoLoader label="Cargando ranking..." compact showRing />
-      </div>
-    )
-  }
-
   const leader = ranking[0] ?? null
   const rest = ranking.slice(1)
 
@@ -319,31 +307,41 @@ function RouteRankingContent() {
   }
 
   return (
-    <MobileScreen>
-      <MobileHeaderShell>
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-2 text-gray-400 hover:text-white mb-2"
-          >
-            <ArrowLeft size={16} />
-            <span className="text-sm">Volver</span>
-          </button>
-          <h1 className="text-3xl font-black text-white">{mode === 'weekly' ? 'Ranking Semanal' : 'Ranking Total'}</h1>
-          <div className="mt-3 flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm text-slate-400">{mode === 'weekly' ? 'Ranking semanal:' : 'Ranking total:'}</p>
-              <p className="text-4xl font-extrabold text-white">{route?.name || 'Ruta'}</p>
-            </div>
-            {mode === 'weekly' && (
+    <DashboardScreen
+      className="text-slate-100"
+      contentMaxWidth="lg"
+      header={
+        <DashboardAppTopBar
+          contentMaxWidth="lg"
+          leading={
+            <button
+              type="button"
+              onClick={() => router.back()}
+              className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
+              aria-label="Volver"
+            >
+              <ArrowLeft size={20} aria-hidden />
+            </button>
+          }
+          center={
+            <DashboardAppTopBarHeading
+              title={mode === 'weekly' ? 'Ranking Semanal' : 'Ranking Total'}
+              subtitle={route?.name || 'Ruta'}
+            />
+          }
+          trailing={<DashboardAppTopBarTrailingCluster />}
+        >
+          {mode === 'weekly' ? (
+            <div className="flex justify-end">
               <div className="text-right">
-                <p className="text-sm text-slate-400">Finaliza en</p>
-                <p className="text-4xl font-extrabold text-white">
+                <p className="text-xs text-slate-400">Finaliza en</p>
+                <p className="text-xl font-extrabold text-white tabular-nums sm:text-2xl">
                   {weekLeftDays} D{weekLeftDays === 1 ? 'ÍA' : 'ÍAS'}
                 </p>
               </div>
-            )}
-          </div>
-          <div className="mt-3 flex items-center gap-2">
+            </div>
+          ) : null}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <SegmentedButton active={mode === 'weekly'} onClick={() => setMode('weekly')}>
               Ranking semanal
             </SegmentedButton>
@@ -351,14 +349,23 @@ function RouteRankingContent() {
               Ranking total
             </SegmentedButton>
           </div>
-          {mode === 'weekly' && (
+          {mode === 'weekly' ? (
             <p className="mt-1 text-xs text-slate-500">
-              Semana actual: {week.start.toLocaleDateString('es-ES')} - {week.end.toLocaleDateString('es-ES')}
+              Semana actual: {week.start.toLocaleDateString('es-ES')} -{' '}
+              {week.end.toLocaleDateString('es-ES')}
             </p>
-          )}
-      </MobileHeaderShell>
-
-      <MobileMain>
+          ) : null}
+        </DashboardAppTopBar>
+      }
+    >
+      {!routeId ? (
+        <p className="py-12 text-center text-slate-400">Falta el id de la ruta (?id=…)</p>
+      ) : loading && ranking.length === 0 ? (
+        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
+          <BrandLogoLoader label="Cargando ranking..." compact showRing />
+        </div>
+      ) : (
+        <>
         {myRank && currentUserId && (
           <div className="rounded-2xl border border-gdh-brand/35 bg-gdh-brand/10 px-4 py-3 flex flex-wrap items-center gap-3">
             <User className="text-gdh-brand-highlight shrink-0" size={22} />
@@ -454,8 +461,9 @@ function RouteRankingContent() {
             )}
           </div>
         )}
-      </MobileMain>
-    </MobileScreen>
+        </>
+      )}
+    </DashboardScreen>
   )
 }
 

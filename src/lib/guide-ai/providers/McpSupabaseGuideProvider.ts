@@ -65,6 +65,7 @@ export class McpSupabaseGuideProvider implements GuideDataProvider {
           : null,
       screenKind: json.screenKind ?? inferScreenKind(input.pathname),
       rankingSummary: json.rankingSummary ?? null,
+      routeDetailSummary: json.routeDetailSummary ?? null,
       replaySummary: json.replaySummary ?? null,
       profileSummary: json.profileSummary ?? null,
       activitySummary: json.activitySummary ?? null,

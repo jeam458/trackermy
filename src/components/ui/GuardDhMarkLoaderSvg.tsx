@@ -183,9 +183,9 @@ export function GuardDhMarkLoaderSvg({ compact = false, className }: Props) {
       <g ref={emblemRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
         <polygon
           points={pointyTopHexagonPoints(hexR)}
-          stroke="rgba(148, 163, 184, 0.55)"
+          stroke="color-mix(in srgb, var(--gdh-brand-highlight) 55%, transparent)"
           strokeWidth="1.15"
-          fill="rgba(15, 23, 42, 0.35)"
+          fill="color-mix(in srgb, var(--gdh-brand) 12%, transparent)"
         />
         <path
           d={MOUNTAIN_STROKE_PATH}

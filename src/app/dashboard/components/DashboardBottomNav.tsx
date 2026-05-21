@@ -59,7 +59,10 @@ export function DashboardBottomNav() {
 
   useEffect(() => {
     setMounted(true)
-  }, [])
+    for (const tab of tabs) {
+      router.prefetch(tab.href)
+    }
+  }, [router, tabs])
 
   useLayoutEffect(() => {
     if (pathname.startsWith('/dashboard/routes/record')) return

@@ -11,8 +11,10 @@ export function buildRouteAttemptInsert(
   gpsPoints: GPSPoint[],
   routeId: string,
   userId: string,
-  gateTiming?: RouteAttemptGateTiming | null
+  gateTiming?: RouteAttemptGateTiming | null,
+  opts?: { isPublic?: boolean }
 ) {
+  const isPublic = opts?.isPublic ?? true
   return {
     route_id: routeId,
     user_id: userId,
@@ -40,7 +42,7 @@ export function buildRouteAttemptInsert(
       timestamp: p.timestamp.toISOString(),
       accuracy: p.accuracy,
     })),
-    is_public: true,
+    is_public: isPublic,
     completed_at: new Date().toISOString(),
     ...(gateTiming != null
       ? {

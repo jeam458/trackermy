@@ -29,6 +29,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { cn } from '@/lib/utils'
 import Link from 'next/link'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
@@ -122,6 +124,7 @@ function RouteDashboardContent() {
   const [bestTime, setBestTime] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  useDashboardPageContentReady(!loading && !error && !!route)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [sessionUser, setSessionUser] = useState<{ id: string; email: string | null } | null>(null)
   const [editName, setEditName] = useState('')
@@ -412,33 +415,12 @@ function RouteDashboardContent() {
       ]
     : []
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <BrandLogoLoader label="Cargando ruta..." compact showRing />
-      </div>
-    )
-  }
-
-  if (error || !route) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <div className="text-center">
-          <AlertTriangle className="mx-auto text-red-500 mb-4" size={40} />
-          <p className="text-gray-400 mb-4">{error || 'Ruta no encontrada'}</p>
-          <button
-            onClick={goBack}
-            className="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 font-semibold rounded-lg"
-          >
-            Volver
-          </button>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="min-h-screen bg-gdh-page text-slate-100">
+    <DashboardScreen
+      className="text-slate-100"
+      contentMaxWidth="7xl"
+      contentClassName="space-y-6"
+      header={
       <DashboardAppTopBar
         leading={
           <button
@@ -453,10 +435,10 @@ function RouteDashboardContent() {
         center={
           <DashboardAppTopBarHeading
             titleVariant="compact"
-            title={route.name}
+            title={route?.name ?? 'Ruta'}
             subtitle={
               <span className="line-clamp-2 text-slate-400">
-                {route.description?.trim() ? route.description : 'Sin descripción'}
+                {route?.description?.trim() ? route.description : 'Sin descripción'}
               </span>
             }
           />
@@ -479,6 +461,26 @@ function RouteDashboardContent() {
           </DashboardAppTopBarTrailingCluster>
         }
       />
+      }
+    >
+      {loading ? (
+        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
+          <BrandLogoLoader label="Cargando ruta..." compact showRing />
+        </div>
+      ) : error || !route ? (
+        <div className="flex min-h-[min(40vh,320px)] flex-col items-center justify-center py-12 text-center">
+          <AlertTriangle className="mx-auto mb-4 text-red-500" size={40} />
+          <p className="mb-4 text-gray-400">{error || 'Ruta no encontrada'}</p>
+          <button
+            type="button"
+            onClick={goBack}
+            className="rounded-lg bg-amber-500 px-6 py-3 font-semibold text-slate-900 hover:bg-amber-400"
+          >
+            Volver
+          </button>
+        </div>
+      ) : (
+        <>
       {route.preview_media_url && (
         <div className="max-w-7xl mx-auto px-4 pt-4">
           <div className="relative w-full h-48 md:h-64 rounded-xl overflow-hidden border border-slate-800 bg-slate-900">
@@ -663,6 +665,8 @@ function RouteDashboardContent() {
           }
         />
       </main>
+        </>
+      )}
 
       {deleteRouteModalOpen && (
         <div
@@ -703,7 +707,7 @@ function RouteDashboardContent() {
         </div>
       )}
 
-    </div>
+    </DashboardScreen>
   )
 }
 

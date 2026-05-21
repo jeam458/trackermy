@@ -1,31 +1,31 @@
 'use client'
 
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
-import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { ExternalLink, MapPin, BarChart3, Upload, Video, ImageIcon } from 'lucide-react'
 import { RouteFlowStickyHeader } from '@/components/routes/RouteFlowStickyHeader'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
-import { MobileMain, MobileScreen, mobileStyles } from '@/components/ui/mobile-primitives'
+import { MobileScreen, mobileStyles } from '@/components/ui/mobile-primitives'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { parseReplayGpsPoints, type ReplayGpsPoint } from '@/lib/attemptReplayGps'
-import { AttemptReplayViewerLoading } from '@/components/routes/AttemptReplayViewerLoading'
+import { mapPointsFromAttemptGpsJson } from '@/lib/routeAttemptInsert'
+import { buildRecordedTrackRows } from '@/lib/recordedTrackOverviewRows'
+import { buildRideSegmentPlan, DEFAULT_RIDE_SEGMENT_COUNT } from '@/lib/rideSegmentCoach'
+import {
+  clearReplaySegmentPlan,
+  setReplaySegmentPlan,
+} from '@/lib/replay/replaySegmentPlanClient'
+import { AttemptReplayShell } from '@/components/routes/AttemptReplayShell'
 import { formatSpeedKmhFromStoredMps } from '@/lib/attemptSpeedDisplay'
 import { gpsStartEndFromAttemptJson } from '@/lib/rankingGps'
 import { normalizeRouteViewFrom, routeViewUrl } from '@/lib/routeViewNavigation'
 import { optimizeMediaBeforeUpload } from '@/lib/mediaUploadOptimizer'
 import { toast } from '@/lib/toast'
-import { DashboardAppTopBarTrailingCluster } from '@/app/dashboard/components/DashboardAppTopBar'
 
-const AttemptReplayViewer = dynamic(
-  () =>
-    import('@/components/routes/AttemptReplayViewer').then((mod) => ({
-      default: mod.AttemptReplayViewer,
-    })),
-  { ssr: false, loading: () => <AttemptReplayViewerLoading /> }
-)
 
 function resolveAttemptVideoUrl(videoUrl: string | null, media: { public_url: string; kind: string }[]): string | null {
   if (videoUrl && routePreviewIsVideo(videoUrl)) return videoUrl
@@ -250,6 +250,18 @@ function AttemptReplayInner() {
     }
   }, [attemptId, routeIdParam])
 
+  useEffect(() => {
+    if (!attemptId || !attemptRow?.gps_points) {
+      clearReplaySegmentPlan()
+      return
+    }
+    const mapPts = mapPointsFromAttemptGpsJson(attemptRow.gps_points)
+    const trackRows = buildRecordedTrackRows(mapPts)
+    const plan = buildRideSegmentPlan(trackRows, attemptId, Math.max(DEFAULT_RIDE_SEGMENT_COUNT, 12))
+    setReplaySegmentPlan(attemptId, plan)
+    return () => clearReplaySegmentPlan()
+  }, [attemptId, attemptRow?.gps_points])
+
   const routeIdResolved = routeIdParam || attemptRow?.route_id
   const canUploadMedia = Boolean(currentUserId && attemptRow && currentUserId === attemptRow.user_id)
 
@@ -337,12 +349,64 @@ function AttemptReplayInner() {
     return `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}${routeIdResolved ? `&routeId=${encodeURIComponent(routeIdResolved)}` : ''}${from ? `&from=${encodeURIComponent(from)}` : ''}${parentFromNormalized ? `&parentFrom=${encodeURIComponent(parentFromNormalized)}` : ''}`
   }, [attemptId, routeIdResolved, from, parentFromNormalized])
 
+  const backLabel =
+    from === 'ranking'
+      ? 'Volver al ranking'
+      : from === 'activity'
+        ? 'Volver a actividad'
+        : 'Volver a la ruta'
+
+  const [replayContentReady, setReplayContentReady] = useState(false)
+
+  useEffect(() => {
+    if (loading) setReplayContentReady(false)
+  }, [loading])
+
+  useEffect(() => {
+    setReplayContentReady(false)
+  }, [attemptId])
+
+  useEffect(() => {
+    if (!loading && points.length < 2) setReplayContentReady(true)
+  }, [loading, points.length])
+
+  useDashboardPageContentReady(!loading && replayContentReady)
+
+  const replayHeader = (
+    <RouteFlowStickyHeader
+      backHref={backHref}
+      backLabel={loading ? 'Volver' : backLabel}
+      title={loading ? undefined : 'Detalle del recorrido'}
+      subtitle={!loading && routeName ? <span>{routeName}</span> : undefined}
+      meta={
+        !loading ? (
+          <>
+            Intento · {attemptId?.slice(0, 8)}…{riderName ? ` · ${riderName}` : ''}
+          </>
+        ) : undefined
+      }
+      trailing={
+        !loading && statsHref ? (
+          <Link
+            href={statsHref}
+            className="inline-flex items-center gap-2 rounded-lg border border-gdh-brand/40 bg-gdh-brand/12 px-3 py-1.5 text-xs font-semibold text-gdh-brand-highlight hover:bg-gdh-brand/18"
+          >
+            <BarChart3 size={14} aria-hidden />
+            Ver estadísticas
+          </Link>
+        ) : null
+      }
+    />
+  )
+
   if (loading) {
     return (
       <MobileScreen>
-        <div className="min-h-[50vh] flex items-center justify-center">
-          <BrandLogoLoader label="Cargando intento..." compact showRing />
-        </div>
+        <DashboardPageShell header={replayHeader}>
+          <div className="flex min-h-[min(52vh,420px)] items-center justify-center">
+            <BrandLogoLoader label="Cargando intento…" compact />
+          </div>
+        </DashboardPageShell>
       </MobileScreen>
     )
   }
@@ -350,12 +414,13 @@ function AttemptReplayInner() {
   if (error) {
     return (
       <MobileScreen>
-        <MobileMain>
-          <RouteFlowStickyHeader bleedInline backHref={backHref} backLabel="Volver" />
+        <DashboardPageShell
+          header={<RouteFlowStickyHeader backHref={backHref} backLabel="Volver" />}
+        >
           <div className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3">
             <p className="text-red-300 text-sm">{error}</p>
           </div>
-        </MobileMain>
+        </DashboardPageShell>
       </MobileScreen>
     )
   }
@@ -462,51 +527,20 @@ function AttemptReplayInner() {
       ]
     : []
 
-  const backLabel =
-    from === 'ranking'
-      ? 'Volver al ranking'
-      : from === 'activity'
-        ? 'Volver a actividad'
-        : 'Volver a la ruta'
-
   return (
     <MobileScreen>
-      <MobileMain>
-        <RouteFlowStickyHeader
-          bleedInline
-          backHref={backHref}
-          backLabel={backLabel}
-          title="Detalle del recorrido"
-          subtitle={routeName ? <span>{routeName}</span> : undefined}
-          meta={
-            <>
-              Intento · {attemptId?.slice(0, 8)}…{riderName ? ` · ${riderName}` : ''}
-            </>
-          }
-          trailing={
-            <DashboardAppTopBarTrailingCluster className="gap-2">
-              {statsHref ? (
-                <Link
-                  href={statsHref}
-                  className="inline-flex items-center gap-2 rounded-lg border border-gdh-brand/40 bg-gdh-brand/12 px-3 py-1.5 text-xs font-semibold text-gdh-brand-highlight hover:bg-gdh-brand/18"
-                >
-                  <BarChart3 size={14} aria-hidden />
-                  Ver estadísticas
-                </Link>
-              ) : null}
-            </DashboardAppTopBarTrailingCluster>
-          }
-        />
-
+      <DashboardPageShell header={replayHeader}>
         <section className="rounded-2xl border border-white/10 bg-gdh-card p-3">
           {points.length >= 2 ? (
-            <AttemptReplayViewer
+            <AttemptReplayShell
               key={`${attemptId}-${points[0]!.t}`}
+              routeId={routeIdResolved!}
               points={points}
               videoUrl={videoUrl}
               videoGpsOffsetMs={offsetMs}
               riderAvatarUrl={riderAvatarUrl}
               riderDisplayName={riderName}
+              onReady={() => setReplayContentReady(true)}
             />
           ) : (
             <p className="text-sm text-slate-500 text-center py-8">
@@ -586,7 +620,7 @@ function AttemptReplayInner() {
             ))}
           </div>
         </section>
-      </MobileMain>
+      </DashboardPageShell>
     </MobileScreen>
   )
 }

@@ -4,6 +4,11 @@ import type {
   GuideContext,
   GuideSessionReplaySignal,
 } from '@/lib/guide-ai/types'
+import {
+  segmentEntryAtElapsed,
+  type RideSegmentCoachEntry,
+  type RideSegmentPlan,
+} from '@/lib/rideSegmentCoach'
 
 /**
  * Vista compacta para coach en replay: se calcula en cliente/servidor a partir de
@@ -36,6 +41,14 @@ export type ReplayCoachSnapshot = {
   gps_grade_pct_est: number | null
   gps_vertical_mode: 'subida' | 'bajada' | 'plano' | 'desconocido' | null
   uphill_pedaling_likely: boolean
+  /** Tramo por distancia (1-based) si hay plan GPS cargado en replay. */
+  segment_index: number | null
+  segment_label: string | null
+  segment_status: string | null
+  segment_diagnosis_es: string | null
+  segment_recommendation_es: string | null
+  segment_evidence_citation_es: string | null
+  segment_coaching_lens: RideSegmentCoachEntry['coaching_lens'] | null
 }
 
 function trainingVolumeLine(act: GuideActivitySummary | null | undefined): string | null {
@@ -77,9 +90,46 @@ function lensFromElapsed(elapsedSec: number): ReplayCoachSnapshot['coaching_lens
   return order[i]!
 }
 
+function segmentFieldsFromPlan(
+  plan: RideSegmentPlan | null | undefined,
+  elapsedSec: number
+): Pick<
+  ReplayCoachSnapshot,
+  | 'segment_index'
+  | 'segment_label'
+  | 'segment_status'
+  | 'segment_diagnosis_es'
+  | 'segment_recommendation_es'
+  | 'segment_evidence_citation_es'
+  | 'segment_coaching_lens'
+> {
+  const entry = plan ? segmentEntryAtElapsed(plan, elapsedSec) : null
+  if (!entry) {
+    return {
+      segment_index: null,
+      segment_label: null,
+      segment_status: null,
+      segment_diagnosis_es: null,
+      segment_recommendation_es: null,
+      segment_evidence_citation_es: null,
+      segment_coaching_lens: null,
+    }
+  }
+  return {
+    segment_index: entry.index + 1,
+    segment_label: entry.label,
+    segment_status: entry.status,
+    segment_diagnosis_es: entry.diagnosis_es,
+    segment_recommendation_es: entry.recommendation_es,
+    segment_evidence_citation_es: entry.evidence.citation_label_es,
+    segment_coaching_lens: entry.coaching_lens,
+  }
+}
+
 export function buildReplayCoachSnapshot(
   sessionReplay: GuideSessionReplaySignal[] | null | undefined,
-  ctx: Pick<GuideContext, 'attemptSummary' | 'activitySummary' | 'currentRoute'>
+  ctx: Pick<GuideContext, 'attemptSummary' | 'activitySummary' | 'currentRoute'>,
+  segmentPlan?: RideSegmentPlan | null
 ): ReplayCoachSnapshot {
   const ticks = (sessionReplay || []).filter(
     (s): s is GuideSessionReplaySignal & { elapsed_sec: number } =>
@@ -141,7 +191,11 @@ export function buildReplayCoachSnapshot(
     else speed_vs_personal_avg = 'cerca'
   }
 
-  const coaching_lens = lensFromElapsed(elapsed)
+  const coaching_lens =
+    segmentPlan && last
+      ? (segmentEntryAtElapsed(segmentPlan, last.elapsed_sec)?.coaching_lens ?? lensFromElapsed(elapsed))
+      : lensFromElapsed(elapsed)
+  const segExtra = segmentFieldsFromPlan(segmentPlan, last?.elapsed_sec ?? 0)
   const curated_reference_hint_es = curatedReference(
     typeof v === 'number' && Number.isFinite(v) ? v : null,
     vertical_trend
@@ -160,5 +214,6 @@ export function buildReplayCoachSnapshot(
     gps_grade_pct_est,
     gps_vertical_mode,
     uphill_pedaling_likely,
+    ...segExtra,
   }
 }

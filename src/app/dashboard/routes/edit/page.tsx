@@ -27,6 +27,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { cn } from '@/lib/utils'
 import { Route } from '@/core/domain/Route'
 import { useToast } from '@/components/ui/Toast'
@@ -52,6 +54,7 @@ function EditRoutePageInner() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [route, setRoute] = useState<Route | null>(null)
+  useDashboardPageContentReady(!isLoading && !!route)
   const [user, setUser] = useState<{ id: string } | null>(null)
 
   // Estados del formulario
@@ -445,23 +448,12 @@ function EditRoutePageInner() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-gdh-page flex items-center justify-center">
-        <div className="text-center">
-          <BrandSpinner className="mx-auto mb-4" size={40} />
-          <p className="text-gray-400">Cargando ruta...</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!route) {
-    return null
-  }
-
   return (
-    <div className="min-h-screen bg-gdh-page text-slate-100">
+    <DashboardScreen
+      className="text-slate-100"
+      contentMaxWidth="7xl"
+      contentClassName="!p-4"
+      header={
       <DashboardAppTopBar
         leading={
           <button
@@ -518,8 +510,17 @@ function EditRoutePageInner() {
           </button>
         </div>
       </DashboardAppTopBar>
-
-      <div className="max-w-7xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+      }
+    >
+      {isLoading ? (
+        <div className="flex min-h-[min(50vh,400px)] flex-col items-center justify-center py-16 text-center">
+          <BrandSpinner className="mx-auto mb-4" size={40} />
+          <p className="text-gray-400">Cargando ruta...</p>
+        </div>
+      ) : !route ? (
+        <p className="py-12 text-center text-slate-400">Ruta no encontrada.</p>
+      ) : (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Columna izquierda - Mapa */}
         <div className="lg:col-span-2 space-y-4">
           {/* Mapa */}
@@ -815,7 +816,8 @@ function EditRoutePageInner() {
           </div>
         </div>
       </div>
-    </div>
+      )}
+    </DashboardScreen>
   )
 }
 

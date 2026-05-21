@@ -5,8 +5,18 @@ export type LocationPreflightResult =
   | { ok: true }
   | { ok: false; message: string; openSettings?: boolean }
 
-/** Una lectura rápida para comprobar distancia al inicio de una ruta (WebView / navegador). */
-export function getQuickPosition(): Promise<{ latitude: number; longitude: number }> {
+export type QuickPositionFix = {
+  latitude: number
+  longitude: number
+  /** Precisión horizontal reportada por el dispositivo (m), si existe. */
+  accuracy: number | null
+}
+
+/**
+ * Lectura rápida para distancia al partidor / vista previa en mapa.
+ * `maximumAge: 0` evita fixes cacheados que suelen inflar el desfase visual.
+ */
+export function getQuickPosition(): Promise<QuickPositionFix> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       reject(new Error('Geolocalización no disponible'))
@@ -17,6 +27,10 @@ export function getQuickPosition(): Promise<{ latitude: number; longitude: numbe
         resolve({
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
+          accuracy:
+            pos.coords.accuracy != null && Number.isFinite(pos.coords.accuracy)
+              ? pos.coords.accuracy
+              : null,
         }),
       reject,
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }

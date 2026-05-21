@@ -6,10 +6,12 @@ import { cn } from '@/lib/utils'
 import { DASHBOARD_APP_TOP_BAR_SURFACE_CLASS } from '@/app/dashboard/components/DashboardAppTopBar'
 
 export const mobileStyles = {
-  screen: 'min-h-screen bg-gdh-page text-slate-100 pb-10',
-  stickyHeader: cn('sticky top-0 z-50', DASHBOARD_APP_TOP_BAR_SURFACE_CLASS),
+  /** Ocupa el `main` del layout; el scroll vive en `DashboardPageShell`. */
+  screen: 'flex min-h-0 flex-1 flex-col bg-gdh-page text-slate-100',
+  stickyHeader: cn('z-40 w-full shrink-0', DASHBOARD_APP_TOP_BAR_SURFACE_CLASS),
   container: 'max-w-lg mx-auto px-3',
-  main: 'max-w-lg mx-auto p-4 space-y-5',
+  /** @deprecated Usar `DashboardPageShell` para padding/scroll del cuerpo. */
+  main: 'space-y-5',
   segmentedBase:
     'rounded-lg px-3 py-1.5 text-sm font-semibold transition border',
   segmentedActive: 'bg-gdh-brand/22 text-gdh-brand-highlight border-gdh-brand/40',
@@ -17,8 +19,14 @@ export const mobileStyles = {
   card: 'rounded-xl border border-white/10 bg-slate-700/55',
 }
 
-export function MobileScreen({ children }: { children: ReactNode }) {
-  return <div className={mobileStyles.screen}>{children}</div>
+export function MobileScreen({
+  children,
+  className,
+}: {
+  children: ReactNode
+  className?: string
+}) {
+  return <div className={cn(mobileStyles.screen, className)}>{children}</div>
 }
 
 export function MobileHeaderShell({ children }: { children: ReactNode }) {
@@ -36,8 +44,9 @@ export function MobileHeaderShell({ children }: { children: ReactNode }) {
   )
 }
 
+/** Contenedor de secciones (sin padding global; el shell lo aplica). */
 export function MobileMain({ children }: { children: ReactNode }) {
-  return <main className={mobileStyles.main}>{children}</main>
+  return <div className={mobileStyles.main}>{children}</div>
 }
 
 export function SegmentedButton({

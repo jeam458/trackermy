@@ -1,13 +1,14 @@
 import { PetEmotionRecipeProvider } from '@/components/pet/PetEmotionRecipeContext'
 import { DashboardPageTransition } from '@/components/ui/DashboardPageTransition'
 import { DashboardAmbientBackground } from '@/components/ui/DashboardAmbientBackground'
-import { DashboardRiderCore } from '@/components/ui/DashboardRiderCore'
+import { DashboardRiderCoreLazy } from './components/DashboardRiderCoreLazy'
 import { DashboardBottomNav } from './components/DashboardBottomNav'
 import { DashboardMainScrollPadding } from './components/DashboardMainScrollPadding'
 import { SyncManagerInit } from './components/SyncManagerInit'
 import { DashboardLocaleProvider } from './components/DashboardLocaleProvider'
 import { DashboardSidebarProvider } from '@/lib/dashboard/DashboardSidebarContext'
 import { DashboardSidebar } from './components/DashboardSidebar'
+import { DashboardPageChromeProvider } from '@/lib/dashboard/DashboardPageChromeContext'
 
 export default function DashboardLayout({
   children,
@@ -18,9 +19,10 @@ export default function DashboardLayout({
     <PetEmotionRecipeProvider>
       <DashboardLocaleProvider>
         <DashboardSidebarProvider>
-          <div className="min-h-screen bg-gdh-canvas-2 text-slate-100 flex flex-col relative overflow-hidden">
+          <DashboardPageChromeProvider>
+          <div className="relative flex h-[100dvh] min-h-[100dvh] flex-col overflow-hidden bg-gdh-canvas-2 text-slate-100">
             <DashboardAmbientBackground />
-            <DashboardRiderCore />
+            <DashboardRiderCoreLazy />
             <SyncManagerInit />
             <main className="flex-1 flex flex-col min-h-0 relative z-[1]">
               <DashboardPageTransition>
@@ -30,6 +32,7 @@ export default function DashboardLayout({
             <DashboardBottomNav />
             <DashboardSidebar />
           </div>
+          </DashboardPageChromeProvider>
         </DashboardSidebarProvider>
       </DashboardLocaleProvider>
     </PetEmotionRecipeProvider>

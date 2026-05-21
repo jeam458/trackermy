@@ -1,6 +1,6 @@
 /**
  * Estados emocionales del pet GUARDDH: slug + recetas (animejs, overlay procedural).
- * **Rostro de marca:** `public/brand/guarddh-pet-rostro.png` (retrato único; encuadre fino por slug en `guardDhPetRostroFrames.ts`).
+ * **Rostro de marca:** `public/brand/patt-pet.png` (retrato único; encuadre fino por slug en `guardDhPetRostroFrames.ts`).
  * La lámina modular (`guarddh-pet-estados-sheet.png`) queda como referencia / futuro atlas si exportan celdas limpias.
  */
 export type PetEmotion =

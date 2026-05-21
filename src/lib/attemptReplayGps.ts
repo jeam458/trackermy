@@ -44,21 +44,24 @@ export function parseReplayGpsPoints(raw: unknown): ReplayGpsPoint[] {
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue
     const o = p as Record<string, unknown>
-    const lat = Number(o.latitude)
-    const lng = Number(o.longitude)
-    const ts = o.timestamp
+    const lat = Number(o.lat ?? o.latitude)
+    const lng = Number(o.lng ?? o.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
+
     let t: number
-    if (typeof ts === 'string') {
-      t = Date.parse(ts)
-    } else if (typeof ts === 'number') {
-      t = ts
+    if (typeof o.t === 'number' && Number.isFinite(o.t)) {
+      t = o.t
+    } else if (typeof o.timestamp === 'string') {
+      t = Date.parse(o.timestamp)
+    } else if (typeof o.timestamp === 'number' && Number.isFinite(o.timestamp)) {
+      t = o.timestamp
     } else {
       continue
     }
     if (!Number.isFinite(t)) continue
-    const rawAlt = o.altitude
-    const rawSpd = o.speed
+
+    const rawAlt = o.altitudeM ?? o.altitude
+    const rawSpd = o.speedMps ?? o.speed
     const pt: ReplayGpsPoint = { lat, lng, t }
     if (typeof rawAlt === 'number' && Number.isFinite(rawAlt)) pt.altitudeM = rawAlt
     if (typeof rawSpd === 'number' && Number.isFinite(rawSpd)) pt.speedMps = rawSpd

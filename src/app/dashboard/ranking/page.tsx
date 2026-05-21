@@ -11,6 +11,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { cn } from '@/lib/utils'
 import { createClient } from '@/core/infrastructure/supabase/client'
@@ -26,6 +28,8 @@ export default function RankingPage() {
   const { openSidebar } = useDashboardSidebar()
   const [routes, setRoutes] = useState<RankingRoute[]>([])
   const [loading, setLoading] = useState(true)
+
+  useDashboardPageContentReady(!loading)
 
   useEffect(() => {
     let cancelled = false
@@ -63,8 +67,11 @@ export default function RankingPage() {
   }, [])
 
   return (
-    <div className="gdh-immersive-page min-h-screen pb-28 text-slate-100">
-      <DashboardAppTopBar
+    <DashboardPageShell
+      className="gdh-immersive-page text-slate-100"
+      contentClassName="space-y-6"
+      header={
+        <DashboardAppTopBar
         leading={
           <AnimeIconButton
             label="Menú"
@@ -81,9 +88,10 @@ export default function RankingPage() {
           />
         }
         trailing={<DashboardAppTopBarTrailingCluster />}
-      />
-
-      <div className="mx-auto max-w-lg space-y-6 px-4 pt-4">
+        />
+      }
+    >
+      <div className="space-y-6">
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-slate-400">
           <BrandSpinner className="shrink-0" size={22} />
@@ -123,6 +131,6 @@ export default function RankingPage() {
         </ul>
       )}
       </div>
-    </div>
+    </DashboardPageShell>
   )
 }

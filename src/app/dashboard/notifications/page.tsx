@@ -24,6 +24,8 @@ import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
   DashboardAppTopBarTrailingCluster,
 } from '@/app/dashboard/components/DashboardAppTopBar'
+import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
+import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -60,6 +62,7 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
+  useDashboardPageContentReady(!loading)
   const [uploading, setUploading] = useState(false)
   const [activeTab, setActiveTab] = useState<'notifications' | 'profile'>('notifications')
   const [unreadCount, setUnreadCount] = useState(0)
@@ -256,16 +259,12 @@ export default function NotificationsPage() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="gdh-immersive-page min-h-screen flex items-center justify-center">
-        <BrandSpinner size={40} />
-      </div>
-    )
-  }
-
   return (
-    <div className="gdh-immersive-page min-h-screen text-slate-100">
+    <DashboardScreen
+      className="gdh-immersive-page text-slate-100"
+      contentMaxWidth="4xl"
+      contentClassName="!p-4"
+      header={
       <DashboardAppTopBar
         leading={
           <button
@@ -316,9 +315,14 @@ export default function NotificationsPage() {
           </button>
         </div>
       </DashboardAppTopBar>
-
-      <main className="max-w-4xl mx-auto p-4">
-        {/* Tab: Notificaciones */}
+      }
+    >
+      {loading ? (
+        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
+          <BrandSpinner size={40} />
+        </div>
+      ) : (
+        <>
         {activeTab === 'notifications' && (
           <div className="space-y-4">
             {unreadCount > 0 && (
@@ -575,7 +579,8 @@ export default function NotificationsPage() {
             </div>
           </div>
         )}
-      </main>
-    </div>
+        </>
+      )}
+    </DashboardScreen>
   )
 }

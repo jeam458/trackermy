@@ -9,7 +9,7 @@ import type { RouteTrackType } from '@/core/domain/Route'
 
 type Props = {
   show: boolean
-  saveContext: 'new' | { routeId: string }
+  saveContext: 'new' | { routeId: string } | { kind: 'free_ride'; sourceRouteId?: string }
   distanceM: number
   elapsedTime: number
   points: MapPoint[]
@@ -56,8 +56,17 @@ export function RecordSaveModal({
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[2147483646] p-3 sm:p-4 overflow-y-auto">
       <div className="bg-slate-900 rounded-2xl p-4 sm:p-6 w-full max-w-2xl max-h-[min(95vh,900px)] overflow-y-auto border border-slate-800 my-auto">
         <h2 className="text-xl font-bold text-white mb-3">
-          {saveContext !== 'new' ? 'Guardar intento' : 'Guardar ruta nueva'}
+          {saveContext === 'new'
+            ? 'Guardar ruta libre'
+            : typeof saveContext === 'object' && 'kind' in saveContext && saveContext.kind === 'free_ride'
+              ? 'Guardar como ruta libre (privada)'
+              : 'Guardar intento'}
         </h2>
+        {saveContext === 'new' || (typeof saveContext === 'object' && 'kind' in saveContext) ? (
+          <p className="mb-3 text-xs text-slate-400">
+            Solo visible en tu actividad. No aparece en el catálogo público ni en rankings.
+          </p>
+        ) : null}
 
         <div className="space-y-4">
           <div className="bg-slate-800 rounded-lg p-4 space-y-2">
@@ -79,7 +88,8 @@ export function RecordSaveModal({
             <RecordedTrackOverview points={points} totalElapsedSec={elapsedTime} totalDistanceM={distanceM} />
           )}
 
-          {saveContext === 'new' && (
+          {(saveContext === 'new' ||
+            (typeof saveContext === 'object' && 'kind' in saveContext && saveContext.kind === 'free_ride')) && (
             <>
               <div>
                 <label className="block text-sm text-gray-400 mb-2">Tipo de trazado *</label>

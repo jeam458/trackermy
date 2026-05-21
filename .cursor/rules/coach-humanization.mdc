@@ -1,0 +1,20 @@
+---
+description: Coach/pet copy humanizado — usar skill coach-humanization y runtime coachHumanizationSkill.ts
+globs:
+  - src/lib/guide-ai/**
+  - src/lib/rideSegmentCoach.ts
+  - src/lib/coach/**
+  - src/components/ui/DashboardRiderCore/**
+  - .cursor/skills/coach-humanization/**
+alwaysApply: false
+---
+
+# Coach humanization
+
+Al cambiar mensajes del guía, replay en vivo o tono del pet:
+
+1. Leé `.cursor/skills/coach-humanization/SKILL.md`.
+2. **Fuente de verdad:** `src/lib/guide-ai/coachHumanizationSkill.ts` — plantillas y `sanitizeCoachCopy` / `formatCoachBubble`.
+3. No copies reglas de tono en archivos nuevos; importá desde el skill runtime.
+4. `humanInteractionSkill.ts` es la base; el bloque LLM unificado es `COACH_HUMANIZATION_FOR_LLM_PROMPT`.
+5. Replay: mensajes instantáneos vía `replayLiveCoach.ts` + helpers del skill; evitar LLM por tick.
