@@ -25,12 +25,10 @@ import {
   Database,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
-// Formatear segundos a MM:SS
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
+  return formatRideDuration(seconds)
 }
 
 // Formatear metros a km

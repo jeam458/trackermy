@@ -1,7 +1,10 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">GuardDh</string>
-    <string name="title_activity_main">GuardDh</string>
+    <string name="app_name">BLU3</string>
+    <string name="title_activity_main">BLU3</string>
     <string name="package_name">com.dhtracker.app</string>
     <string name="custom_url_scheme">com.dhtracker.app</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">GPS en bajada</string>
+    <string name="capacitor_background_geolocation_notification_icon">mipmap/ic_launcher</string>
+    <string name="capacitor_background_geolocation_notification_color">#507DA0</string>
 </resources>

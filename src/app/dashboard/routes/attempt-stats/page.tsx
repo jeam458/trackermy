@@ -20,8 +20,10 @@ import {
 } from '@/lib/rideSegmentCoach'
 import { setReplaySegmentPlan } from '@/lib/replay/replaySegmentPlanClient'
 import { RideSegmentCoachSection } from '@/components/routes/RideSegmentCoachSection'
+import { SquadSessionResultsPanel } from '@/components/squad/SquadSessionResultsPanel'
 import { normalizeRouteViewFrom, routeViewUrl } from '@/lib/routeViewNavigation'
 import { generateLocalCoachAdvice, getLocalCoachRuntimeInfo } from '@/lib/localAiCoach'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 type AttemptStatsRow = {
   id: string
@@ -32,12 +34,13 @@ type AttemptStatsRow = {
   max_speed: number | null
   distance: number
   gps_points: unknown
+  paused_time_seconds?: number | null
+  recording_pauses_json?: unknown
+  squad_session_id?: string | null
 }
 
 function formatTimeShort(totalSec: number) {
-  const mins = Math.floor(totalSec / 60)
-  const secs = Math.floor(totalSec % 60)
-  return `${mins}:${secs.toString().padStart(2, '0')}`
+  return formatRideDuration(totalSec)
 }
 
 function speedKmhFromMps(speedMps: number | null | undefined) {
@@ -80,7 +83,7 @@ function SegmentMiniMap({
     .join(' ')
   return (
     <svg viewBox="0 0 100 100" className="h-20 w-full rounded-md border border-white/10 bg-[#0f1520]">
-      <path d={path} fill="none" stroke="#e37845" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={path} fill="none" stroke="#d98544" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="4" cy="96" r="0" fill="transparent" />
     </svg>
   )
@@ -277,6 +280,7 @@ function AttemptStatsInner() {
   const [bestTimeDiffSec, setBestTimeDiffSec] = useState<number | null>(null)
   const [showDetailedSegments, setShowDetailedSegments] = useState(true)
   const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number | null>(0)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -293,10 +297,11 @@ function AttemptStatsInner() {
           data: { user },
         } = await supabase.auth.getUser()
         if (!user) throw new Error('Inicia sesión para ver estadísticas.')
+        if (!cancelled) setCurrentUserId(user.id)
 
         const { data: row, error: e1 } = await supabase
           .from('route_attempts')
-          .select('id, route_id, user_id, total_time, avg_speed, max_speed, distance, gps_points')
+          .select('id, route_id, user_id, total_time, avg_speed, max_speed, distance, gps_points, paused_time_seconds, recording_pauses_json, squad_session_id')
           .eq('id', attemptId)
           .maybeSingle()
         if (e1 || !row) throw new Error(e1?.message || 'No se encontró el intento.')
@@ -510,6 +515,13 @@ function AttemptStatsInner() {
         </p>
       ) : (
         <>
+        {attempt.squad_session_id && currentUserId ? (
+          <SquadSessionResultsPanel
+            sessionId={attempt.squad_session_id}
+            currentUserId={currentUserId}
+            currentAttemptId={attempt.id}
+          />
+        ) : null}
         <section className="rounded-2xl border border-white/10 bg-gdh-card p-4">
           <div className="mt-0">
             <SegmentPerformanceChart
@@ -531,6 +543,16 @@ function AttemptStatsInner() {
             <MetricCell label="Velocidad media" value={speedKmhFromMps(attempt.avg_speed)} withBorder />
             <MetricCell label="Tiempo total" value={formatTimeShort(attempt.total_time)} withBorder />
           </div>
+
+          {attempt.paused_time_seconds != null && Number(attempt.paused_time_seconds) > 0 ? (
+            <div className="mt-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+              Pausas manuales: {formatTimeShort(Number(attempt.paused_time_seconds))}
+              {Array.isArray(attempt.recording_pauses_json)
+                ? ` · ${attempt.recording_pauses_json.length} pausa(s)`
+                : null}
+              . El tiempo oficial excluye esos intervalos (modo ciclocomputador).
+            </div>
+          ) : null}
 
           <div className="mt-4 rounded-xl border border-white/10 bg-slate-700/45 p-3 flex items-center gap-3">
             <div className="h-12 w-12 rounded-full overflow-hidden border border-white/15 bg-slate-700 shrink-0">

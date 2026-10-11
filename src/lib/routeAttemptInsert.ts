@@ -2,6 +2,8 @@ import type { PerformanceMetrics } from '@/services/RoutePerformanceService'
 import type { GPSPoint } from '@/services/RoutePerformanceService'
 import type { MapPoint } from '@/hooks/useGPSRecorder'
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
+import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
+import { summarizeRecordingPauses } from '@/lib/recordingPauseIntervals'
 
 /**
  * Fila lista para `route_attempts.insert`, coherente con el guardado al grabar una bajada.
@@ -12,13 +14,20 @@ export function buildRouteAttemptInsert(
   routeId: string,
   userId: string,
   gateTiming?: RouteAttemptGateTiming | null,
-  opts?: { isPublic?: boolean }
+  opts?: {
+    isPublic?: boolean
+    pauseIntervals?: RecordingPauseInterval[]
+  }
 ) {
   const isPublic = opts?.isPublic ?? true
+  const pauseSummary =
+    opts?.pauseIntervals && opts.pauseIntervals.length > 0
+      ? summarizeRecordingPauses(opts.pauseIntervals)
+      : null
   return {
     route_id: routeId,
     user_id: userId,
-    total_time: performance.totalTime,
+    total_time: Math.round(performance.totalTime * 1000) / 1000,
     moving_time: performance.movingTime,
     stopped_time: performance.stoppedTime,
     max_speed: performance.maxSpeed,
@@ -44,6 +53,12 @@ export function buildRouteAttemptInsert(
     })),
     is_public: isPublic,
     completed_at: new Date().toISOString(),
+    ...(pauseSummary
+      ? {
+          recording_pauses_json: pauseSummary.intervals,
+          paused_time_seconds: pauseSummary.pausedTimeSeconds,
+        }
+      : {}),
     ...(gateTiming != null
       ? {
           start_gate_offset_wall_ms: Math.round(gateTiming.startOffsetWallMs),

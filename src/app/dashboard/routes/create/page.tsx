@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { User } from '@/core/domain/User'
 import { RouteMapEditorDynamic } from '@/components/routes/MapWrapper'
@@ -30,6 +31,7 @@ import {
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { cn } from '@/lib/utils'
+import { toast } from '@/lib/toast'
 
 // Badge de calidad del track
 function TrackQualityBadge({ quality }: { quality: string | null }) {
@@ -90,6 +92,7 @@ function TrackStats({
 
 export default function CreateRoutePage() {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const [user, setUser] = useState<User | null>(null)
   useDashboardPageContentReady(!!user)
   const [showStats, setShowStats] = useState(false)
@@ -158,6 +161,13 @@ export default function CreateRoutePage() {
   const handleSave = async () => {
     const result = await saveRoute()
     if (result.success) {
+      if (result.pendingSync) {
+        toast.success(
+          'Ruta guardada en el teléfono',
+          'BLU3 la publica sola cuando haya señal.',
+          { duration: 7000 }
+        )
+      }
       router.push('/dashboard/profile')
     }
   }
@@ -182,7 +192,7 @@ export default function CreateRoutePage() {
         leading={
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={goDashboardBack}
             className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
             aria-label="Cerrar"
           >

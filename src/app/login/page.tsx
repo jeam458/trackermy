@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/core/infrastructure/supabase/client'
 import LoginForm from './LoginForm'
+import { getAuthUserOrNull } from '@/lib/authSession'
 import styles from './login.module.scss'
-import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { BrandLogoLoader, BRAND_MARK_IMAGE_SRC } from '@/components/ui/BrandLogoLoader'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -15,10 +15,7 @@ export default function LoginPage() {
     let cancelled = false
     void (async () => {
       try {
-        const supabase = createClient()
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
+        const user = await getAuthUserOrNull()
         if (!cancelled && user) {
           router.replace('/dashboard')
           return
@@ -47,9 +44,14 @@ export default function LoginPage() {
         className={`w-full max-w-md space-y-8 rounded-3xl border border-white/10 bg-gdh-card/90 p-8 shadow-[0_24px_64px_rgba(0,0,0,0.45)] backdrop-blur-md ${styles.loginCard}`}
       >
         <div className="text-center">
-          <h2 className="text-3xl font-extrabold tracking-tight text-gdh-brand-highlight">
-            PATT
-          </h2>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={BRAND_MARK_IMAGE_SRC}
+            alt="BLU3"
+            className="mx-auto h-auto w-40 object-contain drop-shadow-[0_8px_24px_rgba(80,125,160,0.35)]"
+            style={{ aspectRatio: '973 / 1069' }}
+          />
+          <h2 className="sr-only">BLU3</h2>
           <p className="mt-2 text-sm text-gdh-muted">
             Iniciá sesión para seguir tus tiempos y rutas.
           </p>

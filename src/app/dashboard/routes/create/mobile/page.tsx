@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { User } from '@/core/domain/User'
 import { MobileGPSTracker } from '@/components/mobile/MobileGPSTracker'
@@ -16,6 +17,11 @@ import {
   defaultSnapTogglesForTrackType,
 } from '@/lib/trackSnapPipeline'
 import { applyOfflineHmmSnapToProcessedTrackIfAvailable } from '@/lib/offlineHmmSnap'
+import { getAuthUserOrNull } from '@/lib/authSession'
+import { toast } from '@/lib/toast'
+import { syncManager } from '@/services/SyncManager'
+import { indexedDBService } from '@/services/IndexedDBService'
+import { releaseSyncSession, tryClaimSyncSession } from '@/lib/syncSessionClaim'
 import {
   Smartphone,
   Globe,
@@ -42,6 +48,7 @@ function isMobileDevice(): boolean {
 
 export default function MobileRouteCreatePage() {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const [user, setUser] = useState<User | null>(null)
   const [useMobileTracker, setUseMobileTracker] = useState<boolean | null>(null)
   useDashboardPageContentReady(!!user)
@@ -133,8 +140,7 @@ export default function MobileRouteCreatePage() {
     setError(null)
 
     try {
-      const supabase = createClient()
-      const { data: { user: authUser } } = await supabase.auth.getUser()
+      const authUser = await getAuthUserOrNull()
 
       if (!authUser) {
         throw new Error('Usuario no autenticado')
@@ -161,10 +167,20 @@ export default function MobileRouteCreatePage() {
       }
       const recordedPathKm = rawM / 1000
       const processedTrack = processingService.processTrack(gpsPoints)
-      const snappedTrack = await applyOsmSnapsToProcessedTrack(processingService, processedTrack, {
-        useOsmRoad: useOsmRoadSnap,
-        useOsmTrail: useOsmTrailSnap,
-      })
+      let snappedTrack = processedTrack
+      try {
+        snappedTrack = await Promise.race([
+          applyOsmSnapsToProcessedTrack(processingService, processedTrack, {
+            useOsmRoad: useOsmRoadSnap,
+            useOsmTrail: useOsmTrailSnap,
+          }),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error('timeout')), 8_000)
+          }),
+        ])
+      } catch {
+        snappedTrack = processedTrack
+      }
       const finalTrack = await applyOfflineHmmSnapToProcessedTrackIfAvailable(
         processingService,
         snappedTrack,
@@ -200,18 +216,61 @@ export default function MobileRouteCreatePage() {
         isPublic,
       }
 
-      // Guardar en Supabase
-      const routeRepository = new SupabaseRouteRepository()
-      const createdRoute = await routeRepository.createRoute(routeData, authUser.id)
+      const draftId =
+        typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('patt:capture-draft-id') : null
 
-      void tryPersistRouteIconFromLocalAi({
-        routeId: createdRoute.id,
+      const localId = await syncManager.queueCreatedRoute({
         name: routeData.name,
         description: routeData.description,
         difficulty: routeData.difficulty,
+        isPublic: routeData.isPublic,
+        trackType,
+        startPoint: { latitude: trackData.startPoint.latitude, longitude: trackData.startPoint.longitude },
+        endPoint: { latitude: trackData.endPoint.latitude, longitude: trackData.endPoint.longitude },
+        points: routeData.trackPoints,
+        userId: authUser.id,
       })
 
-      // Redirigir al perfil
+      if (draftId) {
+        sessionStorage.removeItem('patt:capture-draft-id')
+        void indexedDBService.deleteSession(draftId).catch(() => undefined)
+      }
+
+      let pendingSync = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (!pendingSync && tryClaimSyncSession(localId)) {
+        try {
+          const routeRepository = new SupabaseRouteRepository()
+          const createdRoute = await Promise.race([
+            routeRepository.createRoute(routeData, authUser.id),
+            new Promise<never>((_, reject) => {
+              setTimeout(() => reject(new Error('timeout')), 15_000)
+            }),
+          ])
+          await indexedDBService.updateSessionStatus(localId, 'synced', new Date())
+          void tryPersistRouteIconFromLocalAi({
+            routeId: createdRoute.id,
+            name: routeData.name,
+            description: routeData.description,
+            difficulty: routeData.difficulty,
+          })
+        } catch (uploadError) {
+          console.warn('Ruta móvil queda en el teléfono', uploadError)
+          pendingSync = true
+        } finally {
+          releaseSyncSession(localId)
+        }
+      } else {
+        pendingSync = true
+      }
+
+      if (pendingSync) {
+        toast.success(
+          'Ruta guardada en el teléfono',
+          'BLU3 la publica sola cuando haya señal.',
+          { duration: 7000 }
+        )
+      }
+
       router.push('/dashboard/profile')
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Error guardando la ruta'
@@ -227,7 +286,7 @@ export default function MobileRouteCreatePage() {
       leading={
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={goDashboardBack}
           className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
           aria-label="Volver"
         >

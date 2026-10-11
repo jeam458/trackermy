@@ -120,10 +120,11 @@ class IndexedDBService {
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE_SESSIONS, 'readwrite')
       const store = transaction.objectStore(STORE_SESSIONS)
-      const request = store.put(session)
+      store.put(session)
 
-      request.onsuccess = () => resolve()
-      request.onerror = () => reject(request.error)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+      transaction.onabort = () => reject(transaction.error ?? new Error('No se pudo confirmar el guardado local'))
     })
   }
 

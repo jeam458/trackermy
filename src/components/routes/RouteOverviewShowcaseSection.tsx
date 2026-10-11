@@ -20,8 +20,10 @@ import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { objectPathFromSupabasePublicUrl } from '@/lib/supabasePublicStoragePath'
 import { toast } from '@/lib/toast'
 import { RouteTraceThumbnail } from '@/components/routes/RouteTraceThumbnail'
+import { VideoGalleryThumb } from '@/components/routes/VideoGalleryThumb'
 import type { RouteTrackPoint } from '@/core/domain/Route'
 import type { RouteViewFrom } from '@/lib/routeViewNavigation'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 type RankingPreviewRow = {
   attemptId: string
@@ -38,6 +40,8 @@ type GalleryItem = {
   url: string
   kind: 'photo' | 'video'
   key: string
+  posterUrl?: string | null
+  previewUrl?: string | null
 }
 
 /** Por encima del nav y del CTA en portal (evita quedar recortado por overflow/transform del layout). */
@@ -53,9 +57,7 @@ function collageSpanClass(index: number): string {
 }
 
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  return `${mins}:${secs.toString().padStart(2, '0')}`
+  return formatRideDuration(seconds)
 }
 
 function RiderThumb({ name, url }: { name: string; url: string | null }) {
@@ -195,20 +197,34 @@ export function RouteOverviewShowcaseSection({
           .limit(500)
 
         const attemptIds30 = (attempts30 || []).map((a) => String(a.id))
-        const mediaRows: Array<{ id: string; attempt_id: string; public_url: string; kind: string }> = []
+        const mediaRows: Array<{
+          id: string
+          attempt_id: string
+          public_url: string
+          kind: string
+          poster_url?: string | null
+          preview_url?: string | null
+        }> = []
         const chunkSize = 80
         for (let i = 0; i < attemptIds30.length; i += chunkSize) {
           const chunk = attemptIds30.slice(i, i + chunkSize)
           if (chunk.length === 0) break
           const { data: medChunk } = await supabase
             .from('route_attempt_media')
-            .select('id, attempt_id, public_url, kind')
+            .select('id, attempt_id, public_url, kind, poster_url, preview_url')
             .in('attempt_id', chunk)
             .order('sort_order', { ascending: true })
             .limit(2000)
           if (medChunk?.length)
             mediaRows.push(
-              ...(medChunk as Array<{ id: string; attempt_id: string; public_url: string; kind: string }>)
+              ...(medChunk as Array<{
+                id: string
+                attempt_id: string
+                public_url: string
+                kind: string
+                poster_url?: string | null
+                preview_url?: string | null
+              }>)
             )
         }
 
@@ -224,6 +240,8 @@ export function RouteOverviewShowcaseSection({
             url,
             kind: m.kind === 'video' ? 'video' : 'photo',
             key: `media:${m.id}`,
+            posterUrl: m.poster_url ?? null,
+            previewUrl: m.preview_url ?? null,
           })
         }
 
@@ -359,9 +377,14 @@ export function RouteOverviewShowcaseSection({
     setDeletingMediaId(item.id)
     try {
       const supabase = createClient()
-      const path = objectPathFromSupabasePublicUrl(item.url, 'attempt-media')
-      if (path) {
-        const { error: se } = await supabase.storage.from('attempt-media').remove([path])
+      const pathsToRemove: string[] = []
+      for (const u of [item.url, item.posterUrl, item.previewUrl]) {
+        if (!u) continue
+        const path = objectPathFromSupabasePublicUrl(u, 'attempt-media')
+        if (path) pathsToRemove.push(path)
+      }
+      if (pathsToRemove.length) {
+        const { error: se } = await supabase.storage.from('attempt-media').remove(pathsToRemove)
         if (se) console.warn('[gallery] storage remove', se.message)
       }
       const { error } = await supabase.from('route_attempt_media').delete().eq('id', item.id)
@@ -471,22 +494,25 @@ export function RouteOverviewShowcaseSection({
                         className="absolute inset-0 z-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80 disabled:opacity-50"
                       >
                         {isVid ? (
-                          <video src={item.url} className="h-full w-full object-cover pointer-events-none" muted playsInline preload="metadata" />
+                          <VideoGalleryThumb
+                            videoUrl={item.url}
+                            posterUrl={item.posterUrl}
+                            previewUrl={item.previewUrl}
+                            showPlayBadge
+                            pointerEventsNone
+                            className="absolute inset-0"
+                          />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={item.url} alt="" className="h-full w-full object-cover pointer-events-none" />
                         )}
+                        {!isVid ? (
                         <div className="absolute inset-0 bg-black/20 flex items-center justify-center pointer-events-none">
-                          {isVid ? (
-                            <span className="h-8 w-8 rounded-full border border-white/80 bg-black/35 flex items-center justify-center text-white">
-                              <Play size={14} className="ml-0.5" />
-                            </span>
-                          ) : (
                             <span className="h-7 w-7 rounded-full border border-white/80 bg-black/35 flex items-center justify-center text-white">
                               <ImageIcon size={12} />
                             </span>
-                          )}
                         </div>
+                        ) : null}
                       </button>
                       {canManageGallery && (
                         <button
@@ -578,28 +604,25 @@ export function RouteOverviewShowcaseSection({
                         className="absolute inset-0 z-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80 disabled:opacity-50"
                       >
                         {isVid ? (
-                          <video
-                            src={item.url}
-                            className="h-full w-full object-cover pointer-events-none"
-                            muted
-                            playsInline
-                            preload="metadata"
+                          <VideoGalleryThumb
+                            videoUrl={item.url}
+                            posterUrl={item.posterUrl}
+                            previewUrl={item.previewUrl}
+                            showPlayBadge
+                            pointerEventsNone
+                            className="absolute inset-0"
                           />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={item.url} alt="" className="h-full w-full object-cover pointer-events-none" />
                         )}
-                        <div className="absolute inset-0 bg-black/15 flex items-center justify-center pointer-events-none">
-                          {isVid ? (
-                            <span className="h-8 w-8 rounded-full border border-white/80 bg-black/35 flex items-center justify-center text-white">
-                              <Play size={14} className="ml-0.5" />
-                            </span>
-                          ) : (
+                        {!isVid ? (
+                          <div className="absolute inset-0 bg-black/15 flex items-center justify-center pointer-events-none">
                             <span className="h-7 w-7 rounded-full border border-white/80 bg-black/35 flex items-center justify-center text-white">
                               <ImageIcon size={12} />
                             </span>
-                          )}
-                        </div>
+                          </div>
+                        ) : null}
                       </button>
                       {canManageGallery && (
                         <button
@@ -650,6 +673,7 @@ export function RouteOverviewShowcaseSection({
                           {isVid ? (
                             <video
                               src={item.url}
+                              poster={item.posterUrl || undefined}
                               controls
                               playsInline
                               preload="metadata"
@@ -784,7 +808,7 @@ export function RouteOverviewShowcaseSection({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 flex items-center justify-center bg-black/75 px-4"
+            className="fixed inset-0 flex items-start justify-center bg-black/75 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]"
             style={{ zIndex: GALLERY_DELETE_CONFIRM_Z }}
             role="dialog"
             aria-modal="true"

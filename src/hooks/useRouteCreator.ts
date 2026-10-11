@@ -5,7 +5,10 @@ import { GPSTrackProcessingService } from '@/core/application/CreateRouteUseCase
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import { RouteCreationRequest } from '@/core/domain/Route'
 import { GPSPoint, ProcessedTrack, TrackQuality } from '@/core/domain/GPSTrack'
-import { createClient } from '@/core/infrastructure/supabase/client'
+import { getAuthUserOrNull } from '@/lib/authSession'
+import { syncManager } from '@/services/SyncManager'
+import { indexedDBService } from '@/services/IndexedDBService'
+import { releaseSyncSession, tryClaimSyncSession } from '@/lib/syncSessionClaim'
 import { tryPersistRouteIconFromLocalAi } from '@/lib/refineRouteIconWithLocalAi'
 import { User } from '@/core/domain/User'
 import { MapPoint } from '@/components/routes/RouteMapEditor'
@@ -59,7 +62,7 @@ export interface UseRouteCreatorReturn extends RouteCreationState {
 
   // Procesamiento y guardado
   processTrack: () => { success: boolean; errors: string[] }
-  saveRoute: () => Promise<{ success: boolean; routeId?: string; errors: string[] }>
+  saveRoute: () => Promise<{ success: boolean; routeId?: string; pendingSync?: boolean; errors: string[] }>
   
   // Utilidades
   canSave: boolean
@@ -377,25 +380,17 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
     setErrors([])
 
     try {
-      // Obtener usuario actual de Supabase
-      const supabase = createClient()
-      const { data: { user }, error: authError } = await supabase.auth.getUser()
-
-      if (authError || !user) {
-        console.error('Error de autenticación:', authError)
+      const user = await getAuthUserOrNull()
+      if (!user) {
         throw new Error('Usuario no autenticado. Por favor inicia sesión nuevamente.')
       }
 
-      console.log('Usuario autenticado:', user.id)
-
-      // Preparar puntos procesados
       const allRawPoints = [startPoint!, ...trackPoints, endPoint!].filter(
         (p): p is MapPoint => p !== null
       )
       const gpsPoints: GPSPoint[] = allRawPoints.map(toGPSPoint)
       const processed = processedTrack || PROCESSING_SERVICE.processTrack(gpsPoints)
 
-      // Crear request
       const routeData: RouteCreationRequest = {
         name: name.trim(),
         description: description.trim() || undefined,
@@ -412,30 +407,60 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
         isPublic,
       }
 
-      console.log('Guardando ruta:', routeData)
-
-      // Guardar en Supabase
-      const route = await ROUTE_REPOSITORY.createRoute(routeData, user.id)
-
-      console.log('Ruta guardada exitosamente:', route.id)
-
-      void tryPersistRouteIconFromLocalAi({
-        routeId: route.id,
+      const localId = await syncManager.queueCreatedRoute({
         name: routeData.name,
         description: routeData.description,
         difficulty: routeData.difficulty,
+        isPublic: routeData.isPublic,
+        trackType: 'trail',
+        startPoint: { latitude: startPoint!.latitude, longitude: startPoint!.longitude },
+        endPoint: { latitude: endPoint!.latitude, longitude: endPoint!.longitude },
+        points: routeData.trackPoints,
+        userId: user.id,
       })
 
-      setIsSaving(false)
-      
-      // Resetear estado
-      cancelDrawing()
-      setName('')
-      setDescription('')
-      setDifficulty('Intermediate')
-      setIsPublic(true)
+      const finishLocal = () => {
+        setIsSaving(false)
+        cancelDrawing()
+        setName('')
+        setDescription('')
+        setDifficulty('Intermediate')
+        setIsPublic(true)
+      }
 
-      return { success: true, routeId: route.id, errors: [] }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        finishLocal()
+        return { success: true, routeId: localId, pendingSync: true, errors: [] }
+      }
+
+      if (!tryClaimSyncSession(localId)) {
+        finishLocal()
+        return { success: true, routeId: localId, pendingSync: true, errors: [] }
+      }
+
+      try {
+        const route = await Promise.race([
+          ROUTE_REPOSITORY.createRoute(routeData, user.id),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error('timeout')), 15_000)
+          }),
+        ])
+        await indexedDBService.updateSessionStatus(localId, 'synced', new Date())
+        void tryPersistRouteIconFromLocalAi({
+          routeId: route.id,
+          name: routeData.name,
+          description: routeData.description,
+          difficulty: routeData.difficulty,
+        })
+        finishLocal()
+        return { success: true, routeId: route.id, pendingSync: false, errors: [] }
+      } catch (uploadError) {
+        console.warn('Ruta creada queda en el teléfono', uploadError)
+        finishLocal()
+        return { success: true, routeId: localId, pendingSync: true, errors: [] }
+      } finally {
+        releaseSyncSession(localId)
+      }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Error guardando la ruta'
       setErrors([errorMessage])

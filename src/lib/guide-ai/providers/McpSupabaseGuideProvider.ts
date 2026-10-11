@@ -15,6 +15,7 @@ export class McpSupabaseGuideProvider implements GuideDataProvider {
     attemptId?: string | null
     clientHints?: { gpsHint?: GuideGpsHint; networkOnline?: boolean | null }
     authMetadata?: Record<string, unknown> | null
+    coachingLens?: string | null
   }): Promise<GuideContext> {
     const url = new URL('/api/dashboard/guide-context', window.location.origin)
     url.searchParams.set('pathname', input.pathname)
@@ -34,8 +35,11 @@ export class McpSupabaseGuideProvider implements GuideDataProvider {
     }
     if (input.clientHints?.networkOnline === true) {
       url.searchParams.set('networkOnline', '1')
-    } else if (input.clientHints?.networkOnline === false) {
+    } else     if (input.clientHints?.networkOnline === false) {
       url.searchParams.set('networkOnline', '0')
+    }
+    if (input.coachingLens) {
+      url.searchParams.set('coachingLens', input.coachingLens)
     }
     const r = await fetch(url.toString(), { method: 'GET', cache: 'no-store' })
     if (!r.ok) throw new Error(`guide-context ${r.status}`)
@@ -72,6 +76,7 @@ export class McpSupabaseGuideProvider implements GuideDataProvider {
       riderCoachingSpectrum: json.riderCoachingSpectrum ?? null,
       coachKnowledgeNodes: json.coachKnowledgeNodes ?? null,
       coachKnowledgeSource: json.coachKnowledgeSource ?? null,
+      coachRagEvidence: json.coachRagEvidence ?? null,
       aggregateCoachInsights: json.aggregateCoachInsights ?? null,
     }
   }

@@ -8,7 +8,6 @@ import {
   useEffect,
   useRef,
 } from 'react'
-import { usePathname } from 'next/navigation'
 import { X, CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-react'
 import {
   bindToastChannel,
@@ -27,10 +26,6 @@ const ToastReadyContext = createContext(false)
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastRecord[]>([])
   const timeouts = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const pathnameRef = useRef<string>('')
-
-  const pathname = usePathname()
-  pathnameRef.current = pathname ?? ''
 
   const removeToast = useCallback((id: string) => {
     const t = timeouts.current.get(id)
@@ -43,11 +38,6 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     function onIncoming(payload: ToastPayload) {
-      /** En dashboard el pet (`DashboardRiderCore`) muestra el mismo mensaje con estilo por tipo. */
-      if (pathnameRef.current.startsWith('/dashboard')) {
-        return
-      }
-
       const id =
         typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
@@ -88,13 +78,6 @@ export function Toaster({
   toasts: ToastRecord[]
   onDismiss: (id: string) => void
 }) {
-  const pathname = usePathname()
-  const hideVisualToast = pathname?.startsWith('/dashboard')
-
-  if (hideVisualToast) {
-    return null
-  }
-
   return (
     <div
       className="pointer-events-none fixed inset-x-0 top-4 z-[2147483020] flex flex-col items-center gap-2 px-4"

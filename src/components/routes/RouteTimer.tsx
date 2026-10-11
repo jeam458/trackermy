@@ -3,6 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useId, useCallback } from 'react'
 import { animate } from 'animejs'
 import { useRouter } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import { useRouteTimer } from '@/hooks/useRouteTimer'
 import { RoutePerformanceService } from '@/services/RoutePerformanceService'
 import { createClient } from '@/core/infrastructure/supabase/client'
@@ -28,15 +29,12 @@ import {
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 const COUNTDOWN_STROKE_LEN = 264
 
-// Formatear tiempo
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  const ms = Math.floor((seconds % 1) * 100)
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
+  return formatRideDuration(seconds)
 }
 
 // Formatear velocidad
@@ -303,6 +301,7 @@ interface RouteTimerProps {
 
 export function RouteTimer({ routeId, routeName, onComplete }: RouteTimerProps) {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const countdownGradientId = useId().replace(/:/g, '')
   const [userId, setUserId] = useState<string | null>(null)
   const [performance, setPerformance] = useState<any>(null)
@@ -390,65 +389,26 @@ export function RouteTimer({ routeId, routeName, onComplete }: RouteTimerProps) 
 
     setIsSaving(true)
     try {
-      const supabase = createClient()
-      const { error } = await supabase.from('route_attempts').insert({
-        route_id: routeId,
-        user_id: userId,
-        total_time: performance.totalTime,
-        moving_time: performance.movingTime,
-        stopped_time: performance.stoppedTime,
-        max_speed: performance.maxSpeed,
-        avg_speed: performance.avgSpeed,
-        distance: performance.totalDistance,
-        elevation_gain: performance.elevationGain,
-        elevation_loss: performance.elevationLoss,
-        jumps_count: performance.jumps.length,
-        sharp_movements_count: performance.sharpMovements.length,
-        hard_brakes_count: performance.hardBrakes.length,
-        stops_count: performance.stops.length,
-        rhythm_score: performance.rhythmScore,
-        intensity_score: performance.intensityScore,
-        aggression_score: performance.aggressionScore,
-        overall_score: performance.overallScore,
-        gps_points: state.gpsPoints.map((p) => ({
-          latitude: p.latitude,
-          longitude: p.longitude,
-          altitude: p.altitude,
-          speed: p.speed,
-          timestamp: p.timestamp.toISOString(),
-        })),
-        is_public: true,
-        completed_at: new Date().toISOString(),
+      syncManager.init()
+      await syncManager.queueRouteAttemptOffline({
+        userId,
+        routeId,
+        routeName,
+        performance,
+        gpsPoints: state.gpsPoints,
       })
-
-      if (error) throw error
-
+      alert(
+        'Tu tiempo quedó en este teléfono. BLU3 lo sube solo cuando haya señal.'
+      )
       onComplete?.()
       router.push(routeViewUrl(routeId, 'record'))
     } catch (error) {
-      console.error('Error guardando intento:', error)
-      try {
-        syncManager.init()
-        await syncManager.queueRouteAttemptOffline({
-          userId,
-          routeId,
-          routeName,
-          performance,
-          gpsPoints: state.gpsPoints,
-        })
-        alert(
-          'Sin conexión o error al subir. Tu tiempo quedó guardado en este dispositivo y se enviará solo cuando haya Internet.'
-        )
-        onComplete?.()
-        router.push(routeViewUrl(routeId, 'record'))
-      } catch (e2) {
-        console.error(e2)
-        alert(
-          e2 instanceof Error
-            ? e2.message
-            : 'No se pudo guardar el intento ni localmente. Comprueba espacio y permisos del navegador.'
-        )
-      }
+      console.error('Error guardando intento en el teléfono:', error)
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo guardar el intento en este teléfono. Comprueba espacio y permisos del navegador.'
+      )
     } finally {
       setIsSaving(false)
     }
@@ -483,8 +443,8 @@ export function RouteTimer({ routeId, routeName, onComplete }: RouteTimerProps) 
                 />
                 <defs>
                   <linearGradient id={countdownGradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#c55a2f" />
-                    <stop offset="100%" stopColor="#e37845" />
+                    <stop offset="0%" stopColor="#507da0" />
+                    <stop offset="100%" stopColor="#d98544" />
                   </linearGradient>
                 </defs>
               </svg>
@@ -509,7 +469,7 @@ export function RouteTimer({ routeId, routeName, onComplete }: RouteTimerProps) 
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => router.back()}
+                onClick={goDashboardBack}
                 className="rounded-lg p-2 transition-colors hover:bg-white/10"
               >
                 <Navigation size={20} />

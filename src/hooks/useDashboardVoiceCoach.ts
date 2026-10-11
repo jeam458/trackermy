@@ -14,6 +14,7 @@ import {
   GDH_GUIDE_TTS_PREF_EVENT,
   GUIDE_TTS_STORAGE_KEY,
 } from '@/lib/voice/guideTtsPref'
+import { isReplayCoachTtsRoute } from '@/lib/dashboard/discoverCoachPaths'
 
 async function fetchShortcuts(): Promise<VoiceShortcutRow[]> {
   const r = await fetch('/api/dashboard/voice-shortcuts', { credentials: 'include' })
@@ -28,8 +29,10 @@ export function useDashboardVoiceCoach() {
   const { locale, messages } = useLocale()
   const v = messages.voice
 
-  /** Panel TTS oculto solo en grabación (dock propio). En replay el panel sigue para parlante. */
+  /** Dock/coach completo oculto solo en grabación (dock propio). */
   const hidden = pathname.startsWith('/dashboard/routes/record')
+  /** Parlante TTS solo en replay modo coach. */
+  const ttsHidden = !isReplayCoachTtsRoute(pathname)
   /** Atajos por voz y mic desactivados en grabación y replay (mapa / vídeo). */
   const commandsDisabled =
     pathname.startsWith('/dashboard/routes/record') || pathname.startsWith('/dashboard/routes/attempt-replay')
@@ -142,6 +145,7 @@ export function useDashboardVoiceCoach() {
 
   return {
     hidden,
+    ttsHidden,
     supported,
     listening,
     interim,

@@ -1,5 +1,6 @@
 import type { RiderGuideMood } from '@/lib/riderGuide'
 import type { CoachKnowledgeNode } from '@/lib/guide-ai/coachKnowledgeTree.types'
+import type { CoachRagEvidencePacket } from '@/lib/guide-ai/coachRag/types'
 
 export type GuideUiEventType = 'navigation' | 'click' | 'toast' | 'data-refresh' | 'user-message'
 
@@ -228,6 +229,8 @@ export type GuideContext = {
    */
   coachKnowledgeNodes?: CoachKnowledgeNode[] | null
   coachKnowledgeSource?: 'database' | 'seed' | null
+  /** Top-k semántico pgvector (glosario + biblioteca); null si RAG desactivado o sin match. */
+  coachRagEvidence?: CoachRagEvidencePacket | null
   /**
    * Frases agregadas desde interacciones previas (misma `screen_kind`), sin PII forzada.
    * Las usa el modelo como inspiración, no como verdad literal.
@@ -258,6 +261,8 @@ export interface GuideDataProvider {
     /** Pantalla estadísticas: enriquece contexto con tiempos/velocidades del intento. */
     attemptId?: string | null
     clientHints?: { gpsHint?: GuideGpsHint; networkOnline?: boolean | null }
+    /** Foco técnico opcional (p. ej. linea_freno) para filtrar RAG. */
+    coachingLens?: string | null
     /**
      * Si viene definido (p. ej. tras `auth.getUser()` en el cliente), se usa para el nombre en coach
      * y **no** se vuelve a llamar a `auth.getUser()` dentro del provider (menos latencia por navegación).

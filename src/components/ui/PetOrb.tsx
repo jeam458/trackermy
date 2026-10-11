@@ -4,6 +4,7 @@ import type { JSAnimation } from 'animejs'
 import { GuardDhPet } from '@/components/pet/GuardDhPet'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import type { PetAiMindState } from '@/components/pet/GuardDhPetAtlas'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 interface PetOrbProps {
   mood: string
@@ -34,6 +35,7 @@ export function PetOrb({
   const orbRef = useRef<HTMLDivElement>(null)
   const iconRef = useRef<HTMLDivElement>(null)
   const petSize = isSidebar ? 56 : size <= 50 ? Math.max(34, Math.round(size * 0.78)) : 52
+  const petActive = PET_FEATURE_ENABLED && petVisible
 
   // Animaciones de glow y orb
   useEffect(() => {
@@ -103,7 +105,7 @@ export function PetOrb({
       }
     }
 
-    if (iconRef.current && petVisible) {
+    if (iconRef.current && petActive) {
       animations.push(
         animate(iconRef.current, {
           opacity: [0, 1],
@@ -118,17 +120,19 @@ export function PetOrb({
     return () => {
       animations.forEach((a) => a.revert())
     }
-  }, [mood, externalEventSource, externalEventToastType, petVisible])
+  }, [mood, externalEventSource, externalEventToastType, petActive])
 
   // Animación de glance para toasts
   useEffect(() => {
-    if (!toastGlanceKey || !orbRef.current) return
+    if (!petActive || !toastGlanceKey || !orbRef.current) return
     void animate(orbRef.current, {
       scale: [1, 1.07, 1],
       duration: 420,
       ease: 'outQuad',
     })
-  }, [toastGlanceKey])
+  }, [toastGlanceKey, petActive])
+
+  if (!petActive) return null
 
   // Determinar colores basados en el tipo de toast o mood
   const glowColors = (() => {
@@ -191,7 +195,7 @@ export function PetOrb({
           key={`${mood}-${externalEventSource === 'toast' ? externalEventToastType ?? 't' : 'nav'}`}
           className="relative flex items-center justify-center overflow-visible"
         >
-          {petVisible && (
+          {petActive && (
             <GuardDhPet
               emotion={petEmotion}
               size={petSize}
@@ -200,7 +204,7 @@ export function PetOrb({
               aiMindState={petAiMindState}
             />
           )}
-          {petVisible && mood === 'loading' && (
+          {petActive && mood === 'loading' && (
             <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 rounded-full">
               <BrandSpinner size={isSidebar ? 24 : size <= 50 ? 18 : 22} />
             </span>

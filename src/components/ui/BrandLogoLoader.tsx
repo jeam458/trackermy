@@ -2,8 +2,9 @@
 
 import { GuardDhMarkLoaderSvg, GuardDhMarkSpinnerMini } from '@/components/ui/GuardDhMarkLoaderSvg'
 
-/** Logo de marca (splash, etc.); el loader de pantalla usa SVG vectorial. */
-export const BRAND_MARK_IMAGE_SRC = '/brand/patt-logo.png'
+/** Logo de marca (splash, login, etc.); el loader de pantalla usa SVG vectorial. */
+export const BRAND_MARK_ASSET_VERSION = '12'
+export const BRAND_MARK_IMAGE_SRC = `/brand/blu3-logo.png?v=${BRAND_MARK_ASSET_VERSION}`
 
 type BrandLogoLoaderProps = {
   label?: string
@@ -18,8 +19,7 @@ type BrandSpinnerProps = {
 }
 
 /**
- * Loader de pantalla: marca PATT como SVG (anillos + hex + montaña + sol)
- * animado con animejs; tipografía alineada a la app (`--font-inter`).
+ * Loader de pantalla: logo BLU3 real + anillos azul→naranja (misma esencia de marca).
  */
 export function BrandLogoLoader({
   label = 'Cargando…',
@@ -38,7 +38,7 @@ export function BrandLogoLoader({
   )
 }
 
-/** Spinner compacto: anillo ondulado teal con animejs. */
+/** Spinner compacto: crest BLU3 + arco degradado. */
 export function BrandSpinner({ size = 22, className = '' }: BrandSpinnerProps) {
   return <GuardDhMarkSpinnerMini size={size} className={className} />
 }

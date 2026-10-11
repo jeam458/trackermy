@@ -520,16 +520,16 @@ export function useMobileGPSTracker(config?: TrackingConfig) {
       pendingSync: !isOnline,
     }))
 
-    // Si está offline, guardar en IndexedDB
-    if (!isOnline && state.startPoint && state.endPoint) {
+    if (state.startPoint && state.endPoint && state.trackPoints.length >= 2) {
+      const sessionId = `draft-${Date.now()}`
       try {
         await indexedDBService.saveSession({
-          id: `session-${Date.now()}`,
-          userId: null, // Se obtendrá al sincronizar
+          id: sessionId,
+          userId: null,
           name: null,
           description: null,
           difficulty: null,
-          isPublic: true,
+          isPublic: false,
           startPoint: JSON.stringify({
             latitude: state.startPoint.latitude,
             longitude: state.startPoint.longitude,
@@ -538,33 +538,32 @@ export function useMobileGPSTracker(config?: TrackingConfig) {
             latitude: state.endPoint.latitude,
             longitude: state.endPoint.longitude,
           }),
-          status: 'completed',
+          status: 'in-progress',
           syncAttempts: 0,
           lastSyncAttempt: null,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
-          metadata: null,
+          metadata: JSON.stringify({ type: 'capture-draft' }),
         })
-
-        // Guardar puntos
-        const pointsToSave = state.trackPoints.map((point, index) => ({
-          sessionId: `session-${Date.now()}`,
-          latitude: point.latitude,
-          longitude: point.longitude,
-          altitude: point.altitude ?? null,
-          accuracy: point.accuracy ?? null,
-          speed: point.speed,
-          heading: point.heading,
-          timestamp: point.timestamp.toISOString(),
-          orderIndex: index,
-          synced: false,
-        }))
-
-        await indexedDBService.savePointsBatch(pointsToSave)
-
-        console.log('✅ Ruta guardada localmente (modo offline)')
+        await indexedDBService.savePointsBatch(
+          state.trackPoints.map((point, index) => ({
+            sessionId,
+            latitude: point.latitude,
+            longitude: point.longitude,
+            altitude: point.altitude ?? null,
+            accuracy: point.accuracy ?? null,
+            speed: point.speed,
+            heading: point.heading,
+            timestamp: point.timestamp.toISOString(),
+            orderIndex: index,
+            synced: false,
+          }))
+        )
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem('patt:capture-draft-id', sessionId)
+        }
       } catch (error) {
-        console.error('Error guardando offline:', error)
+        console.error('Error guardando el trazado en el teléfono', error)
       }
     }
   }, [stopGPSWatch, stopMetricsTimer, state.startPoint, state.endPoint, state.trackPoints])

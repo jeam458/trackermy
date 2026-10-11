@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { usePathname } from 'next/navigation'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { isDashboardCoachHeaderSlotRoute } from '@/lib/dashboard/discoverCoachPaths'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 /**
  * Visibilidad y “modo” del pet coach según ruta y estado real del sidebar.
@@ -18,6 +19,7 @@ export function usePetVisibility() {
     isRecordingRoute || pathname.includes('/dashboard/routes/view')
 
   const shouldBeVisible = useMemo(() => {
+    if (!PET_FEATURE_ENABLED) return false
     if (pathname.includes('/login')) return false
     return true
   }, [pathname])

@@ -38,7 +38,7 @@ function emit(payload: ToastPayload) {
     warning: 'warning',
     error: 'error',
   }
-  // El guía replica cada toast para convertirlo en “voz” contextual dentro del dashboard.
+  // El guía replica cada toast para glance del pet; el texto va al Toaster (arriba).
   emitRiderGuide({
     mood: moodByType[payload.type],
     title: payload.message,

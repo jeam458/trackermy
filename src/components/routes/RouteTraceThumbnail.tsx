@@ -77,17 +77,24 @@ export function RouteTraceThumbnail({ trackPoints }: { trackPoints: RouteTrackPo
 
   return (
     <svg viewBox="0 0 180 96" className="absolute inset-0 h-full w-full">
+      <defs>
+        <linearGradient id="blu3-trace-stroke" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#507da0" />
+          <stop offset="55%" stopColor="#8eb0c8" />
+          <stop offset="100%" stopColor="#d98544" />
+        </linearGradient>
+      </defs>
       <path d={data.d} fill="none" stroke="#334155" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
       <path
         ref={traceRef}
         d={data.d}
         fill="none"
-        stroke="#e37845"
+        stroke="url(#blu3-trace-stroke)"
         strokeWidth="3"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle ref={riderRef} cx={data.points[0]!.x} cy={data.points[0]!.y} r="3.6" fill="#e37845" />
+      <circle ref={riderRef} cx={data.points[0]!.x} cy={data.points[0]!.y} r="3.6" fill="#d98544" />
     </svg>
   )
 }

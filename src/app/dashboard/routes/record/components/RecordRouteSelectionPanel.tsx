@@ -56,7 +56,7 @@ export function RecordRouteSelectionPanel({
   return (
     <div className="relative z-[598] shrink-0 border-b border-white/10 bg-[#161a20]/98 px-3 py-3">
       {showRoutePresetLoading && (
-        <div className="mx-auto flex max-w-4xl items-center justify-center gap-2 py-4 text-sm text-slate-400">
+        <div className="flex w-full items-center justify-center gap-2 py-4 text-sm text-slate-400">
           <BrandSpinner size={20} />
           Preparando ruta para grabar…
         </div>
@@ -64,7 +64,7 @@ export function RecordRouteSelectionPanel({
 
       {showRecordRouteSearch && (
         <>
-          <div className="mx-auto flex max-w-4xl flex-col gap-3 sm:flex-row sm:items-start sm:gap-2">
+          <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:gap-2">
             <div className="relative min-w-0 flex-1">
               <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-slate-500">
                 Buscar ruta
@@ -120,7 +120,7 @@ export function RecordRouteSelectionPanel({
             </div>
           </div>
 
-          <div className="mx-auto mt-1 flex max-w-4xl justify-center sm:justify-end">
+          <div className="flex w-full justify-center sm:justify-end">
             <button
               type="button"
               onClick={onOpenRouteSetup}
@@ -133,7 +133,7 @@ export function RecordRouteSelectionPanel({
       )}
 
       {showCompactRouteBand && selectedRouteForPreview && (
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 flex-1 text-sm">
             <span className="text-slate-500">Ruta </span>
             <span className="font-semibold text-gdh-brand-highlight">{selectedRouteForPreview.name}</span>
@@ -149,7 +149,7 @@ export function RecordRouteSelectionPanel({
       )}
 
       {!recordingEntryFromDetail && !urlRecordRouteId && selectedRouteForPreview && (
-        <div className="mx-auto mt-3 flex max-w-4xl flex-wrap items-center gap-2 border-t border-white/5 pt-3">
+        <div className="mt-3 flex w-full flex-wrap items-center gap-2 border-t border-white/5 pt-3">
           <p className="min-w-0 flex-1 text-sm">
             <span className="text-slate-500">Elegiste: </span>
             <span className="font-semibold text-gdh-brand-highlight">{selectedRouteForPreview.name}</span>
@@ -165,7 +165,7 @@ export function RecordRouteSelectionPanel({
       )}
 
       {!selectedRouteForPreview && newRouteSelectedName && (
-        <div className="mx-auto mt-3 flex max-w-4xl flex-wrap items-center gap-2 border-t border-white/5 pt-3">
+        <div className="mt-3 flex w-full flex-wrap items-center gap-2 border-t border-white/5 pt-3">
           <p className="min-w-0 flex-1 text-sm">
             <span className="text-slate-500">Nueva ruta: </span>
             <span className="font-semibold text-gdh-brand-highlight">{newRouteSelectedName}</span>

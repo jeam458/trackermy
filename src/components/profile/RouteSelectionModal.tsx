@@ -72,7 +72,7 @@ export function RouteSelectionModal({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm">
       <div className="bg-[#1e2529] w-full max-w-md rounded-3xl border border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-700 bg-[#2A3439]">

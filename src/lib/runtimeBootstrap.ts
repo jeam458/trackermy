@@ -268,7 +268,20 @@ async function syncSupabaseBasics(db: IDBDatabase) {
   await putMany(db, ATTEMPTS_STORE, (attemptsResult.data as Array<Record<string, unknown>>) ?? [])
 }
 
+let bootstrapInFlight: Promise<RuntimeBootstrapStatus> | null = null
+
 export async function bootstrapRuntimeOnce(onProgress?: ProgressCallback): Promise<RuntimeBootstrapStatus> {
+  if (bootstrapInFlight) {
+    return bootstrapInFlight
+  }
+
+  bootstrapInFlight = runBootstrap(onProgress).finally(() => {
+    bootstrapInFlight = null
+  })
+  return bootstrapInFlight
+}
+
+async function runBootstrap(onProgress?: ProgressCallback): Promise<RuntimeBootstrapStatus> {
   emit(onProgress, {
     running: true,
     done: false,
@@ -290,18 +303,45 @@ export async function bootstrapRuntimeOnce(onProgress?: ProgressCallback): Promi
       return doneStatus
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineStatus: RuntimeBootstrapStatus = {
+        running: false,
+        done: true,
+        stage: 'completed',
+        message: 'Sin señal: abrimos con lo guardado en el teléfono.',
+      }
+      emit(onProgress, offlineStatus)
+      return offlineStatus
+    }
+
     let model: { modelId?: string; available: boolean } = { available: false }
     let modelWarning: string | null = null
-    try {
-      model = await preloadGuideModel(onProgress)
-    } catch (e) {
-      modelWarning = errorMessage(e)
+
+    // La IA local se carga bajo demanda al usar el coach (`lightweightGuideLlm`).
+    // No bloqueamos el arranque descargando WebLLM (puede tardar minutos o colgar).
+    const skipBlockingModel =
+      process.env.NEXT_PUBLIC_BOOTSTRAP_SKIP_LLM !== '0' &&
+      process.env.NEXT_PUBLIC_BOOTSTRAP_SKIP_LLM !== 'false'
+
+    if (skipBlockingModel) {
       emit(onProgress, {
         running: true,
         done: false,
         stage: 'model-unavailable',
-        message: `IA local no disponible por ahora (${modelWarning}). Continuamos con datos offline.`,
+        message: 'Sincronizando datos offline (IA local en segundo plano)…',
       })
+    } else {
+      try {
+        model = await preloadGuideModel(onProgress)
+      } catch (e) {
+        modelWarning = errorMessage(e)
+        emit(onProgress, {
+          running: true,
+          done: false,
+          stage: 'model-unavailable',
+          message: `IA local no disponible por ahora (${modelWarning}). Continuamos con datos offline.`,
+        })
+      }
     }
 
     emit(onProgress, {
@@ -339,7 +379,7 @@ export async function bootstrapRuntimeOnce(onProgress?: ProgressCallback): Promi
   } catch (e) {
     const status: RuntimeBootstrapStatus = {
       running: false,
-      done: false,
+      done: true,
       stage: 'error',
       message: 'No se pudo completar el bootstrap inicial.',
       error: errorMessage(e),

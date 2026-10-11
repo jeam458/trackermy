@@ -110,12 +110,12 @@ export function RouteCardSilhouette({ trackPoints }: { trackPoints: RouteTrackPo
       <defs>
         <linearGradient id={gradStroke} x1="0%" y1="100%" x2="100%" y2="0%">
           <stop offset="0%" stopColor="#8f3d1f" />
-          <stop offset="45%" stopColor="#c55a2f" />
-          <stop offset="100%" stopColor="#e37845" />
+          <stop offset="45%" stopColor="#507da0" />
+          <stop offset="100%" stopColor="#d98544" />
         </linearGradient>
         <linearGradient id={gradFill} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#e37845" stopOpacity={0.35} />
-          <stop offset="70%" stopColor="#c55a2f" stopOpacity={0.12} />
+          <stop offset="0%" stopColor="#d98544" stopOpacity={0.35} />
+          <stop offset="70%" stopColor="#507da0" stopOpacity={0.12} />
           <stop offset="100%" stopColor="#131316" stopOpacity={0.04} />
         </linearGradient>
       </defs>

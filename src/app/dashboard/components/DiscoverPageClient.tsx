@@ -15,6 +15,7 @@ import { clampMps, mpsToKmh } from '@/lib/attemptSpeedDisplay'
 import { fadeSlideIn, staggerIn } from '@/lib/animeUi'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
 import {
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
@@ -29,6 +30,9 @@ import {
   DASHBOARD_SECTION_TITLE_CLASS,
 } from '@/app/dashboard/components/dashboardTypography'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
+import { isDeviceOffline } from '@/lib/authSession'
+import { GoProSyncPrompt } from '@/app/dashboard/components/GoProSyncPrompt'
+import { readRuntimeGuideCache } from '@/lib/runtimeBootstrap'
 
 const repoRef = { current: new SupabaseRouteRepository() }
 
@@ -130,6 +134,34 @@ function formatRouteDistance(distanceKm: number) {
   return `${distanceKm.toFixed(2).replace('.', ',')} km`
 }
 
+function routeFromRuntimeCache(row: Record<string, unknown>): Route {
+  const difficulty = row.difficulty
+  const safeDifficulty: Route['difficulty'] =
+    difficulty === 'Intermediate' || difficulty === 'Expert' || difficulty === 'Beginner'
+      ? difficulty
+      : 'Beginner'
+  const lat = Number(row.start_lat) || 0
+  const lng = Number(row.start_lng) || 0
+  const status: Route['status'] =
+    row.status === 'draft' || row.status === 'archived' ? row.status : 'active'
+  return {
+    id: String(row.id ?? ''),
+    name: String(row.name ?? 'Ruta'),
+    difficulty: safeDifficulty,
+    trackType: 'trail',
+    distanceKm: Number(row.distance_km) || 0,
+    elevationGainM: row.elevation_gain_m != null ? Number(row.elevation_gain_m) : undefined,
+    startCoord: [lat, lng],
+    endCoord: [lat, lng],
+    trackPoints: [],
+    createdBy: '',
+    createdAt: new Date(String(row.created_at ?? Date.now())),
+    updatedAt: new Date(String(row.updated_at ?? Date.now())),
+    isPublic: row.is_public !== false,
+    status,
+  }
+}
+
 export default function DiscoverPageClient() {
   const router = useRouter()
   const [routes, setRoutes] = useState<Route[]>([])
@@ -153,6 +185,29 @@ export default function DiscoverPageClient() {
 
   useEffect(() => {
     let cancelled = false
+    const watchdog = window.setTimeout(() => {
+      if (!cancelled) setRoutesReady(true)
+    }, 4_500)
+
+    if (isDeviceOffline()) {
+      void readRuntimeGuideCache()
+        .then((cache) => {
+          if (cancelled) return
+          setRoutes(cache.routes.slice(0, 6).map(routeFromRuntimeCache))
+        })
+        .catch(() => {
+          /* sin copia local: el inicio sigue vacío */
+        })
+        .finally(() => {
+          if (!cancelled) setRoutesReady(true)
+          window.clearTimeout(watchdog)
+        })
+      return () => {
+        cancelled = true
+        window.clearTimeout(watchdog)
+      }
+    }
+
     ;(async () => {
       const supabase = createClient()
       const weekAgo = new Date()
@@ -254,11 +309,13 @@ export default function DiscoverPageClient() {
           console.error(e2)
         }
       } finally {
+        window.clearTimeout(watchdog)
         if (!cancelled) setRoutesReady(true)
       }
     })()
     return () => {
       cancelled = true
+      window.clearTimeout(watchdog)
     }
   }, [])
 
@@ -499,11 +556,9 @@ export default function DiscoverPageClient() {
         </motion.header>
       }
     >
+      <GoProSyncPrompt />
       {!routesReady ? (
-        <div className="flex min-h-[min(60vh,420px)] flex-col items-center justify-center gap-3 py-16 text-slate-400">
-          <BrandSpinner className="shrink-0" size={28} />
-          <p className="text-sm font-medium">Cargando rutas…</p>
-        </div>
+        <PageLoadingShimmer label="Cargando rutas…" />
       ) : (
       <div ref={contentRef} className="space-y-4">
         <motion.section

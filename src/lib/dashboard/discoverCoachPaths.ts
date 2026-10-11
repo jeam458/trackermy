@@ -1,3 +1,9 @@
+/** Solo en replay del intento se muestra el control TTS (parlante). */
+export function isReplayCoachTtsRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false
+  return pathname.includes('/dashboard/routes/attempt-replay')
+}
+
 /** Home del dashboard = pantalla “Descubrir rutas”. */
 export function isDashboardDiscoverHome(pathname: string | null | undefined): boolean {
   if (!pathname) return false

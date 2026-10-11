@@ -3,9 +3,11 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Globe, BarChart2, MapPinned, User, Trophy, X } from 'lucide-react'
+import { Globe, BarChart2, MapPinned, User, Trophy, X, Camera } from 'lucide-react'
 import { useLocale } from '@/lib/i18n/LocaleProvider'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
+import { BRAND_MARK_IMAGE_SRC } from '@/components/ui/BrandLogoLoader'
 
 const SIDEBAR_Z = 2147483640
 
@@ -20,6 +22,7 @@ export function DashboardSidebar() {
     { href: '/dashboard/activity', label: n.activity, icon: BarChart2, match: (p: string) => p.startsWith('/dashboard/activity') },
     { href: '/dashboard/routes', label: n.routes, icon: MapPinned, match: (p: string) => p.startsWith('/dashboard/routes') && !p.includes('/record') },
     { href: '/dashboard/ranking', label: n.ranking, icon: Trophy, match: (p: string) => p.startsWith('/dashboard/ranking') },
+    { href: '/dashboard/gopro', label: 'GoPro', icon: Camera, match: (p: string) => p.startsWith('/dashboard/gopro') },
     { href: '/dashboard/profile', label: n.profile, icon: User, match: (p: string) => p.startsWith('/dashboard/profile') },
   ] as const
 
@@ -51,7 +54,12 @@ export function DashboardSidebar() {
             transition={{ type: 'spring', stiffness: 380, damping: 34 }}
           >
             <div className="flex items-center justify-between px-3 pb-2">
-              <p className="text-xs font-bold uppercase tracking-widest text-gdh-brand-highlight/90">PATT</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={BRAND_MARK_IMAGE_SRC}
+                alt="BLU3"
+                className="h-12 w-auto object-contain"
+              />
               <button
                 type="button"
                 onClick={closeSidebar}
@@ -81,10 +89,12 @@ export function DashboardSidebar() {
               })}
             </nav>
 
-            <div
-              id="gdh-sidebar-pet-slot"
-              className="flex min-h-[10rem] flex-1 flex-col items-center justify-center px-3 py-6"
-            />
+            {PET_FEATURE_ENABLED ? (
+              <div
+                id="gdh-sidebar-pet-slot"
+                className="flex min-h-[10rem] flex-1 flex-col items-center justify-center px-3 py-6"
+              />
+            ) : null}
           </motion.aside>
         </>
       ) : null}

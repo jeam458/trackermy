@@ -43,7 +43,7 @@ export function DashboardAppTopBarTrailingCluster({
   )
 }
 
-/** Superficie top bar / nav inferior: tokens PATT (ver globals.css `.gdh-app-chrome-*`) */
+/** Superficie top bar / nav inferior: tokens BLU3 (ver globals.css `.gdh-app-chrome-*`) */
 export const DASHBOARD_APP_TOP_BAR_SURFACE_CLASS =
   'gdh-app-chrome-surface gdh-app-chrome-edge-top'
 
@@ -96,9 +96,10 @@ export function DashboardAppTopBarHeading({
 }
 
 const maxWidthClass = {
-  lg: 'max-w-lg',
-  '4xl': 'max-w-4xl',
-  '7xl': 'max-w-7xl',
+  lg: 'mx-auto max-w-lg',
+  '4xl': 'mx-auto max-w-4xl',
+  '7xl': 'mx-auto max-w-7xl',
+  full: 'w-full max-w-none',
 } as const
 
 export type DashboardAppTopBarMaxWidth = keyof typeof maxWidthClass
@@ -128,7 +129,7 @@ export function DashboardAppTopBarInner({
   return (
     <div
       className={cn(
-        'mx-auto px-3 pb-1.5 pt-[max(0.5rem,calc(env(safe-area-inset-top)+0.2rem))]',
+        'px-3 pb-1.5 pt-[max(0.5rem,calc(env(safe-area-inset-top)+0.2rem))]',
         mw,
         innerClassName,
       )}

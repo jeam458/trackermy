@@ -4,6 +4,14 @@
  */
 
 import { PLAUSIBLE_MAX_MPS } from '@/lib/attemptSpeedDisplay'
+import { detectRideJumps } from '@/lib/rideJumpDetection'
+import { formatRideDuration } from '@/lib/formatRideDuration'
+import {
+  activeSegmentDurationSec,
+  segmentCrossesPause,
+  totalPausedSeconds,
+  type RecordingPauseInterval,
+} from '@/lib/recordingPauseIntervals'
 
 export interface GPSPoint {
   latitude: number
@@ -148,22 +156,37 @@ function median(values: number[]): number {
     : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
+export type AnalyzePerformanceOptions = {
+  /** Pausas manuales del rider (excluidas del tiempo oficial). */
+  pauseIntervals?: RecordingPauseInterval[]
+  /** Fin oficial (p. ej. cruce de meta); si no se indica, usa el último fix. */
+  endEpochMs?: number
+}
+
 export class RoutePerformanceService {
   // Analizar rendimiento completo del rider
-  analyzePerformance(points: GPSPoint[]): PerformanceMetrics {
+  analyzePerformance(points: GPSPoint[], opts?: AnalyzePerformanceOptions): PerformanceMetrics {
     if (points.length < 2) {
       throw new Error('Se requieren al menos 2 puntos para analizar')
     }
 
-    // Velocidades por tramo (m/s) y tiempos: no mezclar índices de `point.speed` con el array de puntos
-    const totalTime = (points[points.length - 1].timestamp.getTime() - points[0].timestamp.getTime()) / 1000
+    const pauses = opts?.pauseIntervals ?? []
+    const endMs = opts?.endEpochMs ?? points[points.length - 1]!.timestamp.getTime()
+    const startMs = points[0]!.timestamp.getTime()
+    const pausedSec = totalPausedSeconds(pauses, endMs)
+    const wallSpanSec = Math.max(0, (endMs - startMs) / 1000)
+    const totalTime = Math.max(0, wallSpanSec - pausedSec)
+
     const STATIONARY_MPS = 0.5
     const segmentSpeeds: number[] = []
     const reportedSpeeds: number[] = points.map((p) => p.speed).filter((s): s is number => s != null && s > 0)
     let totalDistance = 0
     let movingTime = 0
     for (let i = 1; i < points.length; i++) {
-      const timeDiff = (points[i].timestamp.getTime() - points[i - 1].timestamp.getTime()) / 1000
+      const t0 = points[i - 1]!.timestamp.getTime()
+      const t1 = points[i]!.timestamp.getTime()
+      if (segmentCrossesPause(t0, t1, pauses)) continue
+      const timeDiff = activeSegmentDurationSec(t0, t1, pauses)
       if (timeDiff <= 0) continue
       const dist = haversineDistance(points[i - 1], points[i])
       totalDistance += dist
@@ -174,9 +197,9 @@ export class RoutePerformanceService {
       }
     }
 
-    // Vel. media = distancia / tiempo (trayecto), no media aritmética de lecturas (difiere con paradas/intervalos)
+    // Vel. media = distancia / tiempo activo (sin pausas manuales)
     const avgSpeed = totalTime > 0 ? totalDistance / totalTime : 0
-    const stoppedTime = totalTime - movingTime
+    const stoppedTime = Math.max(0, totalTime - movingTime)
 
     // Min/max: preferir tramos; si el GPS reporta cota, úsala para el máx.
     const minFromSeg = segmentSpeeds.length > 0 ? Math.min(...segmentSpeeds) : 0
@@ -257,50 +280,8 @@ export class RoutePerformanceService {
     }
   }
 
-  // Detectar saltos (cuando hay pérdida de altitud seguida de ganancia rápida)
   private detectJumps(points: GPSPoint[]): JumpEvent[] {
-    const jumps: JumpEvent[] = []
-    let i = 1
-
-    while (i < points.length - 1) {
-      const prevAlt = points[i - 1].altitude
-      const currAlt = points[i].altitude
-      const nextAlt = points[i + 1].altitude
-
-      if (prevAlt !== null && currAlt !== null && nextAlt !== null) {
-        // Detectar patrón de salto: subida rápida + bajada rápida
-        const ascent = currAlt - prevAlt
-        const descent = nextAlt - currAlt
-
-        if (ascent > 0.5 && descent < -0.5) {
-          const duration = (points[i + 1].timestamp.getTime() - points[i - 1].timestamp.getTime()) / 1000
-          const height = ascent + Math.abs(descent)
-          const distance = haversineDistance(points[i - 1], points[i + 1])
-          const landingSpeed = points[i + 1].speed ?? 0
-
-          let severity: 'light' | 'medium' | 'hard' = 'light'
-          if (height > 2) severity = 'hard'
-          else if (height > 1) severity = 'medium'
-
-          jumps.push({
-            startTime: points[i - 1].timestamp,
-            endTime: points[i + 1].timestamp,
-            duration,
-            height,
-            distance,
-            landingSpeed,
-            severity,
-          })
-
-          i += 2
-          continue
-        }
-      }
-
-      i++
-    }
-
-    return jumps
+    return detectRideJumps(points)
   }
 
   // Detectar movimientos bruscos (cambios de dirección > 30 grados)
@@ -543,12 +524,9 @@ export class RoutePerformanceService {
     return Math.min(100, Math.round(totalScore))
   }
 
-  // Formatear tiempo para display
+  // Formatear tiempo: H:MM:SS.mmm (horas siempre explícitas)
   static formatTime(seconds: number): string {
-    const mins = Math.floor(seconds / 60)
-    const secs = Math.floor(seconds % 60)
-    const ms = Math.floor((seconds % 1) * 100)
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
+    return formatRideDuration(seconds)
   }
 
   // Formatear velocidad para display

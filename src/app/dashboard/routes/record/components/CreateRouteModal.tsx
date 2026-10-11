@@ -23,7 +23,7 @@ export function CreateRouteModal({
 
   return (
     <div
-      className="fixed inset-0 z-[10060] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[10060] flex items-start justify-center bg-black/65 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-labelledby="new-route-modal-title"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >

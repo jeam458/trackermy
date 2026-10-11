@@ -15,6 +15,7 @@ import {
   type RouteThemedIconKey,
 } from '@/lib/routeThemedIcons'
 import { defaultCoachModelChain } from '@/lib/guide-ai/guideModelDefaults'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 export type LocalCoachContext = {
   routeName: string
@@ -96,9 +97,7 @@ async function getEngine() {
 }
 
 function formatTime(totalSec: number) {
-  const mins = Math.floor(totalSec / 60)
-  const secs = Math.floor(totalSec % 60)
-  return `${mins}:${secs.toString().padStart(2, '0')}`
+  return formatRideDuration(totalSec)
 }
 
 export function getLocalCoachRuntimeInfo(): { webgpu: boolean; modelId: string | null } {

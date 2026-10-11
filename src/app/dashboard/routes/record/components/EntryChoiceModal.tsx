@@ -8,7 +8,7 @@ export function EntryChoiceModal({
   onNuevaRutaLibre,
   onNewRoute,
   onSelectExisting,
-  /** Por encima del bottom nav del dashboard (portal con z-index muy alto). */
+  onOpenSquad,
   overlayZIndex,
 }: {
   open: boolean
@@ -16,13 +16,14 @@ export function EntryChoiceModal({
   onNuevaRutaLibre: () => void
   onNewRoute: () => void
   onSelectExisting: () => void
+  onOpenSquad?: () => void
   overlayZIndex?: number
 }) {
   if (!open) return null
 
   return (
     <div
-      className="fixed inset-0 flex items-end justify-center bg-black/65 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 flex items-start justify-center bg-black/65 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
       style={{ zIndex: overlayZIndex ?? 10045 }}
       role="dialog" aria-modal="true" aria-labelledby="record-entry-choice-title"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
@@ -62,6 +63,17 @@ export function EntryChoiceModal({
             </span>
             <ChevronRight size={18} className="text-slate-400" />
           </button>
+          {onOpenSquad ? (
+            <button type="button" onClick={onOpenSquad}
+              className="flex w-full items-center justify-between rounded-xl border border-gdh-brand/35 bg-gdh-brand/10 px-3 py-3 text-left hover:bg-gdh-brand/15"
+            >
+              <span>
+                <span className="block text-sm font-semibold text-white">Bajada en squad</span>
+                <span className="block text-xs text-slate-300/90">Crea o únete a un grupo antes de grabar.</span>
+              </span>
+              <ChevronRight size={18} className="text-gdh-brand-highlight" />
+            </button>
+          ) : null}
         </div>
         <button type="button" onClick={onClose}
           className="mt-3 w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 hover:bg-white/10"

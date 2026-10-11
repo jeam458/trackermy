@@ -9,6 +9,7 @@ import type { GuideAttemptSummary } from '@/lib/guide-ai/types'
 import type { GuideMcpObservation } from '@/lib/guide-ai/guideMcpClient'
 import type { PetEmotion } from '@/components/pet/guardDhPetTypes'
 import type { RiderGuideMood } from '@/lib/riderGuide'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 export type GuidePetMood = 'neutral' | 'happy' | 'analyzing' | 'warning' | 'stoked'
 
@@ -44,10 +45,12 @@ export function useGuidePetStore<T>(selector: (s: GuidePetBridgeSnapshot) => T):
 }
 
 export function publishGuidePetThinking(isThinking: boolean) {
+  if (!PET_FEATURE_ENABLED) return
   guidePetStore.setState({ isThinking, updatedAt: Date.now() })
 }
 
 export function publishGuidePetMood(partial: { petMood: GuidePetMood | null; message?: string }) {
+  if (!PET_FEATURE_ENABLED) return
   guidePetStore.setState((s) => ({
     petMood: partial.petMood,
     message: partial.message ?? s.message,
@@ -57,10 +60,12 @@ export function publishGuidePetMood(partial: { petMood: GuidePetMood | null; mes
 
 /** Tras cerrar el globo del guía: volver al rostro “solo navegación”. */
 export function clearGuidePetMood() {
+  if (!PET_FEATURE_ENABLED) return
   guidePetStore.setState({ petMood: null, message: '', updatedAt: Date.now() })
 }
 
 export function resetGuidePetBridge() {
+  if (!PET_FEATURE_ENABLED) return
   guidePetStore.setState({ petMood: null, message: '', isThinking: false, updatedAt: Date.now() })
 }
 

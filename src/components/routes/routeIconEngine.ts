@@ -5,8 +5,8 @@ import {
 } from '@/lib/routeThemedIcons'
 
 const ROUTE_ICON_COLORS = [
-  '#c55a2f', // marca PATT
-  '#e37845',
+  '#507da0', // marca BLU3
+  '#d98544',
   '#d97736', // sol
   '#8f3d1f', // brand muted
   '#64748b', // trail

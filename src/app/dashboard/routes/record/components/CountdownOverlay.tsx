@@ -50,8 +50,8 @@ export function CountdownOverlay({
             />
             <defs>
               <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#e37845" />
-                <stop offset="100%" stopColor="#c55a2f" />
+                <stop offset="0%" stopColor="#d98544" />
+                <stop offset="100%" stopColor="#507da0" />
               </linearGradient>
             </defs>
           </svg>

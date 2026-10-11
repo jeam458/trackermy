@@ -6,6 +6,7 @@ import { inferScreenKind } from '@/lib/guide-ai/guideInteractionCatalog'
 import { loadGuideCoachAttachments } from '@/lib/guide-ai/guideCoachAttachments'
 import { augmentGuideContextForScreen } from '@/lib/guide-ai/guideScreenContextAugments'
 import { resolveRiderDisplayNameForCoach } from '@/lib/guide-ai/riderCoachDisplayName'
+import { retrieveCoachRagEvidence } from '@/lib/guide-ai/coachRag/retrieveCoachRagEvidence'
 
 export class SupabaseGuideDataProvider implements GuideDataProvider {
   constructor(private readonly supabase: SupabaseClient) {}
@@ -18,6 +19,7 @@ export class SupabaseGuideDataProvider implements GuideDataProvider {
     attemptId?: string | null
     clientHints?: { gpsHint?: GuideGpsHint; networkOnline?: boolean | null }
     authMetadata?: Record<string, unknown> | null
+    coachingLens?: string | null
   }): Promise<GuideContext> {
     const base = await fetchSupabaseEmotionContext({
       supabase: this.supabase,
@@ -120,12 +122,17 @@ export class SupabaseGuideDataProvider implements GuideDataProvider {
       augmentGuideContextForScreen(this.supabase, input.userId, out),
       loadGuideCoachAttachments(this.supabase, input.userId),
     ])
-    return {
+    const merged: GuideContext = {
       ...out,
       ...extra,
       riderCoachingSpectrum: coach.riderCoachingSpectrum,
       coachKnowledgeNodes: coach.coachKnowledgeNodes,
       coachKnowledgeSource: coach.coachKnowledgeSource,
     }
+    const coachRagEvidence = await retrieveCoachRagEvidence(this.supabase, {
+      context: merged,
+      coachingLens: input.coachingLens ?? null,
+    })
+    return { ...merged, coachRagEvidence }
   }
 }

@@ -15,7 +15,7 @@ export function DashboardMainScrollPadding({ children }: { children: React.React
   const hideBottomReserve = pathname.startsWith('/dashboard/routes/record')
 
   if (pageShellActive) {
-    return <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
+    return <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">{children}</div>
   }
 
   return (

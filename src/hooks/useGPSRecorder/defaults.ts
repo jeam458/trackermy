@@ -21,7 +21,7 @@ export const DEFAULT_OPTIONS: RecordingOptions = {
   enabled: true,
   routeAttemptGates: null,
   liveKalmanEnabled: true,
-  hardRejectAccuracyM: 20,
+  hardRejectAccuracyM: 18,
   /** Alineación en vivo con la ruta publicada (post-guardado ya hace snap completo). */
   liveReferenceSnapMaxM: 45,
   liveReferenceHmmEnabled: true,

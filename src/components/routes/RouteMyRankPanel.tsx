@@ -7,13 +7,10 @@ import { Trophy, Box } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { getReplay3dPipelineStatus, replay3dStatusLabel, type Replay3dPipelineStatus } from '@/lib/replay3d/replay3dMeta'
 import type { RouteViewFrom } from '@/lib/routeViewNavigation'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 function formatTime(seconds: number): string {
-  const s = Number(seconds)
-  const mins = Math.floor(s / 60)
-  const secs = Math.floor(s % 60)
-  const ms = Math.floor((s % 1) * 100)
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
+  return formatRideDuration(seconds)
 }
 
 function attemptReplayHref(attemptId: string, routeId: string, returnFrom: RouteViewFrom | null | undefined): string {
@@ -147,9 +144,9 @@ export function RouteMyRankPanel({ routeId, replayReturnFrom = null }: Props) {
   }
 
   return (
-    <section className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-slate-900/60 p-4 space-y-3">
+    <section className="space-y-3 rounded-2xl border border-gdh-brand/30 bg-gradient-to-br from-gdh-brand/15 via-gdh-card to-gdh-brand-highlight/10 p-4">
       <div className="flex items-center gap-2 text-white">
-        <Trophy className="size-5 text-amber-400" />
+        <Trophy className="size-5 text-gdh-brand-highlight" />
         <h2 className="text-lg font-bold">Tu puesto en el ranking</h2>
       </div>
       <p className="text-xs text-slate-500">
@@ -160,10 +157,11 @@ export function RouteMyRankPanel({ routeId, replayReturnFrom = null }: Props) {
       <div className="flex flex-wrap items-end gap-4">
         <div>
           <p className="text-[10px] uppercase text-slate-500">Posición</p>
-          <p className="text-3xl font-bold text-amber-400 tabular-nums">
-            {rank} <span className="text-lg text-slate-500">/ {totalRiders}</span>
+          <p className="text-3xl font-bold tabular-nums">
+            <span className="gdh-brand-gradient-text">{rank}</span>{' '}
+            <span className="text-lg text-slate-500">/ {totalRiders}</span>
           </p>
-          <p className="text-[10px] text-slate-500 mt-0.5">riders con tiempo público</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">riders con tiempo público</p>
         </div>
         <div>
           <p className="text-[10px] uppercase text-slate-500">Tu mejor tiempo</p>

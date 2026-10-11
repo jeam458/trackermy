@@ -6,6 +6,14 @@ export interface MapPoint {
   speed?: number
 }
 
+export interface SquadPeerMapMarker {
+  userId: string
+  latitude: number
+  longitude: number
+  displayName?: string | null
+  avatarUrl?: string | null
+}
+
 export interface RouteMapEditorProps {
   startPoint?: MapPoint | null
   endPoint?: MapPoint | null
@@ -36,6 +44,7 @@ export interface RouteMapEditorProps {
   lockToNetwork?: boolean
   lockToNetworkMaxSnapMeters?: number
   lockToNetworkMode?: 'motor' | 'trail' | 'both'
+  squadPeerMarkers?: SquadPeerMapMarker[]
 }
 
 export interface RouteMapViewerProps {

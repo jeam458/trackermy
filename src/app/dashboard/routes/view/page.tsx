@@ -21,6 +21,8 @@ import {
   Loader2,
   Pencil,
   ArrowLeft,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
 import {
@@ -32,9 +34,11 @@ import {
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { cn } from '@/lib/utils'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 import Link from 'next/link'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { RouteMyRankPanel } from '@/components/routes/RouteMyRankPanel'
+import { ShareRouteClipButton } from '@/components/routes/ShareRouteClipButton'
 import { RouteOverviewShowcaseSection } from '@/components/routes/RouteOverviewShowcaseSection'
 import {
   displaySpeedTriple,
@@ -44,6 +48,8 @@ import { canModerateRouteAsUser } from '@/lib/routeModeration'
 import { deleteRouteStorageAssetsBeforeDb } from '@/lib/deleteRouteStorageAssets'
 import { objectPathFromSupabasePublicUrl } from '@/lib/supabasePublicStoragePath'
 import { toast } from '@/lib/toast'
+import { indexedDBService } from '@/services/IndexedDBService'
+import { RoutePerformanceService } from '@/services/RoutePerformanceService'
 
 const SelectedRoutePreviewMap = dynamic(
   () =>
@@ -84,6 +90,108 @@ interface RouteData {
   created_by: string
 }
 
+interface OwnRide {
+  totalTime: number
+  maxSpeed: number | null
+  avgSpeed: number | null
+  jumps: number
+  stops: number
+  score: number | null
+  gpsPoints: unknown
+}
+
+function numOrNull(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+/** Bajada del dueño que aún no es pública: en Supabase o en el teléfono. */
+async function loadOwnRide(routeId: string, userId: string | undefined): Promise<OwnRide | null> {
+  if (userId) {
+    const supabase = createClient()
+    const { data } = await supabase
+      .from('route_attempts')
+      .select('total_time, max_speed, avg_speed, jumps_count, stops_count, overall_score, gps_points, completed_at')
+      .eq('route_id', routeId)
+      .eq('user_id', userId)
+      .order('completed_at', { ascending: false })
+      .limit(1)
+    const row = data?.[0]
+    if (row && numOrNull(row.total_time) != null) {
+      return {
+        totalTime: Number(row.total_time),
+        maxSpeed: numOrNull(row.max_speed),
+        avgSpeed: numOrNull(row.avg_speed),
+        jumps: numOrNull(row.jumps_count) ?? 0,
+        stops: numOrNull(row.stops_count) ?? 0,
+        score: numOrNull(row.overall_score),
+        gpsPoints: row.gps_points,
+      }
+    }
+  }
+
+  try {
+    const sessions = await indexedDBService.getPendingSessions()
+    for (const session of sessions) {
+      if (session.status === 'in-progress') continue
+      let meta: {
+        type?: string
+        routeId?: string
+        serverRouteId?: string
+        performance?: {
+          totalTime?: number
+          maxSpeed?: number
+          avgSpeed?: number
+          jumps?: unknown[]
+          stops?: unknown[]
+          overallScore?: number
+        }
+      } = {}
+      try {
+        meta = session.metadata ? JSON.parse(session.metadata) : {}
+      } catch {
+        continue
+      }
+      if (meta.serverRouteId !== routeId && meta.routeId !== routeId) continue
+      if (meta.performance && numOrNull(meta.performance.totalTime) != null) {
+        return {
+          totalTime: Number(meta.performance.totalTime),
+          maxSpeed: numOrNull(meta.performance.maxSpeed),
+          avgSpeed: numOrNull(meta.performance.avgSpeed),
+          jumps: meta.performance.jumps?.length ?? 0,
+          stops: meta.performance.stops?.length ?? 0,
+          score: numOrNull(meta.performance.overallScore),
+          gpsPoints: null,
+        }
+      }
+      const points = await indexedDBService.getSessionPoints(session.id)
+      if (points.length < 2) continue
+      const perf = new RoutePerformanceService().analyzePerformance(
+        points.map((p) => ({
+          latitude: p.latitude,
+          longitude: p.longitude,
+          altitude: p.altitude,
+          speed: p.speed,
+          timestamp: new Date(p.timestamp),
+          accuracy: p.accuracy ?? undefined,
+        }))
+      )
+      return {
+        totalTime: perf.totalTime,
+        maxSpeed: perf.maxSpeed,
+        avgSpeed: perf.avgSpeed,
+        jumps: perf.jumps.length,
+        stops: perf.stops.length,
+        score: perf.overallScore,
+        gpsPoints: points,
+      }
+    }
+  } catch {
+    /* sin base local */
+  }
+  return null
+}
+
 interface RouteMetricCard {
   key: string
   label: string
@@ -112,16 +220,13 @@ function RouteDashboardContent() {
   )
 
   const goBack = useCallback(() => {
-    if (explicitBackHref) {
-      router.push(explicitBackHref)
-      return
-    }
-    router.back()
+    router.replace(explicitBackHref ?? '/dashboard/routes')
   }, [explicitBackHref, router])
   const [route, setRoute] = useState<RouteData | null>(null)
   const [domainRoute, setDomainRoute] = useState<DomainRoute | null>(null)
   const [statistics, setStatistics] = useState<RouteStatistics | null>(null)
   const [bestTime, setBestTime] = useState<any>(null)
+  const [ownRide, setOwnRide] = useState<OwnRide | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   useDashboardPageContentReady(!loading && !error && !!route)
@@ -129,6 +234,7 @@ function RouteDashboardContent() {
   const [sessionUser, setSessionUser] = useState<{ id: string; email: string | null } | null>(null)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
+  const [editIsPublic, setEditIsPublic] = useState(false)
   const [saveMetaBusy, setSaveMetaBusy] = useState(false)
   const [removePreviewBusy, setRemovePreviewBusy] = useState(false)
   const [deleteRouteModalOpen, setDeleteRouteModalOpen] = useState(false)
@@ -198,6 +304,9 @@ function RouteDashboardContent() {
         if (bestTimeData) {
           setBestTime(bestTimeData)
         }
+
+        const ride = await loadOwnRide(routeId, user?.id)
+        setOwnRide(bestTimeData ? null : ride)
       } catch (err) {
         console.error('Error cargando ruta:', err)
         setError('No se pudo cargar la ruta')
@@ -213,7 +322,8 @@ function RouteDashboardContent() {
     if (!route) return
     setEditName(route.name)
     setEditDescription(route.description ?? '')
-  }, [route?.id, route?.name, route?.description])
+    setEditIsPublic(route.is_public)
+  }, [route?.id, route?.name, route?.description, route?.is_public])
 
   const handleSaveRouteMeta = async () => {
     if (!routeId || !canModerate || !route) return
@@ -225,19 +335,24 @@ function RouteDashboardContent() {
     setSaveMetaBusy(true)
     try {
       const supabase = createClient()
+      const description = editDescription.trim() ? editDescription.trim() : null
       const { error } = await supabase
         .from('routes')
         .update({
           name,
-          description: editDescription.trim() ? editDescription.trim() : null,
+          description,
+          is_public: editIsPublic,
         })
         .eq('id', routeId)
 
       if (error) throw error
       setRoute((prev) =>
-        prev ? { ...prev, name, description: editDescription.trim() ? editDescription.trim() : null } : prev
+        prev ? { ...prev, name, description, is_public: editIsPublic } : prev
       )
-      toast.success('Cambios guardados', 'Nombre y descripción actualizados.')
+      toast.success(
+        'Cambios guardados',
+        editIsPublic ? 'La ruta queda pública en Descubrir.' : 'La ruta queda privada. Solo tú la ves.'
+      )
     } catch (err) {
       console.error(err)
       toast.error('No se pudo guardar', err instanceof Error ? err.message : 'Inténtalo de nuevo.')
@@ -310,14 +425,12 @@ function RouteDashboardContent() {
     }
   }, [routeId, routeRepo])
 
-  // Formatear tiempo
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60)
-    const secs = Math.floor(seconds % 60)
-    const ms = Math.floor((seconds % 1) * 100)
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
-  }
+  // Formatear tiempo H:MM:SS.mmm
+  const formatTime = (seconds: number): string => formatRideDuration(seconds)
 
+  const shownRide = bestTime
+    ? null
+    : ownRide
   const bestTimeSpeeds =
     bestTime != null
       ? displaySpeedTriple(
@@ -325,7 +438,11 @@ function RouteDashboardContent() {
           bestTime.max_speed,
           bestTime.avg_speed
         )
-      : null
+      : shownRide
+        ? displaySpeedTriple(shownRide.gpsPoints, shownRide.maxSpeed, shownRide.avgSpeed)
+        : null
+  const communityEmpty = !statistics || Number(statistics.total_attempts) === 0
+  const showOwnNumbers = communityEmpty && shownRide != null
 
   const metricCards: RouteMetricCard[] = route
     ? [
@@ -352,63 +469,90 @@ function RouteDashboardContent() {
         },
         {
           key: 'record',
-          label: 'Récord (comunidad)',
-          value: bestTime ? formatTime(bestTime.total_time) : 'Aún no hay intentos',
-          valueClassName: bestTime
+          label: shownRide ? 'Tu bajada' : 'Récord (comunidad)',
+          value: bestTime
+            ? formatTime(bestTime.total_time)
+            : shownRide
+              ? formatTime(shownRide.totalTime)
+              : 'Aún no hay intentos',
+          valueClassName: bestTime || shownRide
             ? 'text-lg font-bold text-amber-400 font-mono tabular-nums'
             : 'text-sm text-slate-500',
           icon: Trophy,
           iconClassName: 'text-amber-500',
           footer:
-            bestTime && bestTimeSpeeds
-              ? `v: ${bestTimeSpeeds.maxKmh} med. ${bestTimeSpeeds.avgKmh} · sc ${bestTime.overall_score ?? '—'}/100`
+            (bestTime || shownRide) && bestTimeSpeeds
+              ? `v: ${bestTimeSpeeds.maxKmh} med. ${bestTimeSpeeds.avgKmh} · sc ${(bestTime?.overall_score ?? shownRide?.score) ?? '—'}/100`
               : undefined,
         },
         ...(statistics
           ? [
-              {
-                key: 'unique-riders',
-                label: 'Riders (únicos)',
-                value: String(statistics.unique_riders),
-                icon: Users,
-                iconClassName: 'text-gdh-muted',
-              },
+              ...(route.is_public
+                ? [
+                    {
+                      key: 'unique-riders',
+                      label: 'Riders (únicos)',
+                      value: showOwnNumbers ? '1' : String(statistics.unique_riders),
+                      icon: Users,
+                      iconClassName: 'text-gdh-muted',
+                    } satisfies RouteMetricCard,
+                  ]
+                : []),
               {
                 key: 'attempts',
-                label: 'Intentos (total)',
-                value: String(statistics.total_attempts),
+                label: showOwnNumbers ? 'Tus bajadas' : 'Intentos (total)',
+                value: showOwnNumbers ? '1' : String(statistics.total_attempts),
                 icon: ListOrdered,
                 iconClassName: 'text-gdh-sun',
               },
               {
                 key: 'avg-time',
-                label: 'Tiempo promedio',
-                value: statistics.avg_time != null ? formatTime(statistics.avg_time) : '—',
+                label: showOwnNumbers ? 'Tu tiempo' : 'Tiempo promedio',
+                value: showOwnNumbers && shownRide
+                  ? formatTime(shownRide.totalTime)
+                  : statistics.avg_time != null
+                    ? formatTime(statistics.avg_time)
+                    : '—',
                 valueClassName: 'text-lg font-bold text-white font-mono',
               },
               {
                 key: 'avg-score',
-                label: 'Score promedio',
-                value: statistics.avg_score != null ? statistics.avg_score.toFixed(0) : '—',
+                label: showOwnNumbers ? 'Score' : 'Score promedio',
+                value: showOwnNumbers && shownRide
+                  ? shownRide.score != null
+                    ? shownRide.score.toFixed(0)
+                    : '—'
+                  : statistics.avg_score != null
+                    ? statistics.avg_score.toFixed(0)
+                    : '—',
               },
               {
                 key: 'max-speed',
                 label: 'Vel. máx. registrada',
-                value:
-                  statistics.max_recorded_speed != null
+                value: showOwnNumbers && shownRide
+                  ? formatAggregatedMaxRecordedSpeedMps(shownRide.maxSpeed)
+                  : statistics.max_recorded_speed != null
                     ? formatAggregatedMaxRecordedSpeedMps(statistics.max_recorded_speed)
                     : '—',
                 valueClassName: 'text-lg font-bold text-gdh-brand-highlight',
               },
               {
                 key: 'avg-jumps',
-                label: 'Saltos ∅',
-                value: statistics.avg_jumps != null ? statistics.avg_jumps.toFixed(1) : '—',
+                label: showOwnNumbers ? 'Saltos' : 'Saltos ∅',
+                value: showOwnNumbers && shownRide
+                  ? String(shownRide.jumps)
+                  : statistics.avg_jumps != null
+                    ? statistics.avg_jumps.toFixed(1)
+                    : '—',
               },
               {
                 key: 'avg-stops',
-                label: 'Paradas ∅',
-                value: statistics.avg_stops != null ? statistics.avg_stops.toFixed(1) : '—',
+                label: showOwnNumbers ? 'Paradas' : 'Paradas ∅',
+                value: showOwnNumbers && shownRide
+                  ? String(shownRide.stops)
+                  : statistics.avg_stops != null
+                    ? statistics.avg_stops.toFixed(1)
+                    : '—',
               },
             ] satisfies RouteMetricCard[]
           : []),
@@ -438,7 +582,13 @@ function RouteDashboardContent() {
             title={route?.name ?? 'Ruta'}
             subtitle={
               <span className="line-clamp-2 text-slate-400">
-                {route?.description?.trim() ? route.description : 'Sin descripción'}
+                {route && !route.is_public ? 'Privada. Solo la ves tú. No sale en Descubrir.' : null}
+                {route && !route.is_public && route.description?.trim() ? ' ' : null}
+                {route?.description?.trim()
+                  ? route.description
+                  : route && route.is_public
+                    ? 'Sin descripción'
+                    : null}
               </span>
             }
           />
@@ -528,9 +678,7 @@ function RouteDashboardContent() {
             <div>
               <h2 className="text-lg font-bold text-white">Gestión de la ruta</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Puedes cambiar nombre y descripción, quitar la vista previa, borrar fotos o vídeos de la galería de
-                intentos (icono papelera en la galería) y eliminar la ruta por completo. El trazado publicado y los
-                datos generados por la app no se editan desde aquí.
+                Cambia el nombre, la descripción y si la ruta es pública o privada. El trazado no se edita desde aquí.
               </p>
             </div>
             <div className="space-y-2">
@@ -557,6 +705,36 @@ function RouteDashboardContent() {
                 className="w-full resize-y rounded-xl border border-white/10 bg-gdh-canvas-2 px-3 py-2.5 text-white outline-none focus:border-gdh-brand/50"
               />
             </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-gdh-canvas-2 p-3">
+              <div className="flex items-center gap-2">
+                {editIsPublic ? (
+                  <Eye className="text-gdh-brand-highlight" size={20} aria-hidden />
+                ) : (
+                  <EyeOff className="text-slate-400" size={20} aria-hidden />
+                )}
+                <div>
+                  <p className="text-sm font-medium text-white">Visibilidad</p>
+                  <p className="text-xs text-slate-400">
+                    {editIsPublic ? 'Pública. Sale en Descubrir.' : 'Privada. Solo tú la ves.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditIsPublic((value) => !value)}
+                aria-pressed={editIsPublic}
+                aria-label={editIsPublic ? 'Pasar a privada' : 'Pasar a pública'}
+                className={`relative h-6 w-12 shrink-0 rounded-full transition-colors ${
+                  editIsPublic ? 'bg-gdh-brand' : 'bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${
+                    editIsPublic ? 'left-7' : 'left-1'
+                  }`}
+                />
+              </button>
+            </div>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
@@ -565,7 +743,7 @@ function RouteDashboardContent() {
                 className="inline-flex items-center gap-2 rounded-xl bg-gdh-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-gdh-brand-highlight disabled:opacity-50"
               >
                 {saveMetaBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
-                Guardar nombre y descripción
+                Guardar cambios
               </button>
               <button
                 type="button"
@@ -581,14 +759,24 @@ function RouteDashboardContent() {
         {domainRoute && domainRoute.trackPoints.length >= 2 && (
           <section className="space-y-2">
             <div>
-              <h2 className="text-lg font-bold text-white">Trazado de la ruta (plantilla publicada)</h2>
+              <h2 className="text-lg font-bold text-white">
+                {route.is_public ? 'Trazado de la ruta' : 'Tu trazado'}
+              </h2>
               <p className="text-xs text-slate-500">
-                Polilínea de la ficha. Tus bajadas con GPS, tiempos y análisis por tramo están en tu perfil.
+                {route.is_public
+                  ? 'Polilínea de la ficha. Tus bajadas con GPS, tiempos y análisis por tramo están en tu perfil.'
+                  : 'Este recorrido es privado. El mapa y las cifras son solo tuyos.'}
               </p>
             </div>
             <div className="rounded-2xl border border-slate-700/80 bg-slate-900/40 p-4">
               <SelectedRoutePreviewMap route={domainRoute} />
             </div>
+            <ShareRouteClipButton
+              name={route.name}
+              distanceKm={route.distance_km}
+              elevationGainM={route.elevation_gain_m}
+              trackPoints={domainRoute.trackPoints}
+            />
           </section>
         )}
 
@@ -602,7 +790,9 @@ function RouteDashboardContent() {
             <div>
               <h2 className="text-2xl font-semibold text-white leading-tight">Detalle de la ruta</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Datos de pista y comunidad. Toca para {detailsOpen ? 'ocultar' : 'ver'} métricas.
+                {route.is_public
+                  ? `Datos de pista y comunidad. Toca para ${detailsOpen ? 'ocultar' : 'ver'} métricas.`
+                  : `Cifras de tu bajada privada. Toca para ${detailsOpen ? 'ocultar' : 'ver'}.`}
               </p>
             </div>
             <span className="h-9 w-9 rounded-lg border border-white/15 bg-white/5 flex items-center justify-center text-slate-300 shrink-0">
@@ -613,7 +803,11 @@ function RouteDashboardContent() {
           {detailsOpen && (
             <div className="mt-3 space-y-3">
               <p className="text-xs text-slate-500">
-                Datos de la pista y, si existen, cifras de la comunidad.{' '}
+                {route.is_public
+                  ? shownRide
+                    ? 'Cifras de tu bajada en esta ruta. El ranking público solo entra cuando el intento es visible.'
+                    : 'Datos de la pista y, si existen, cifras de la comunidad.'
+                  : 'Nadie más ve esta ruta ni estas cifras.'}{' '}
                 <Link href="/dashboard/profile" className="text-gdh-brand-highlight hover:text-gdh-brand-highlight/85 underline">
                   Tus intentos y análisis de bajada: perfil
                 </Link>
@@ -641,36 +835,38 @@ function RouteDashboardContent() {
           )}
         </section>
 
-        <RouteOverviewShowcaseSection
-          routeId={route.id}
-          routeName={route.name}
-          routeTrackPoints={domainRoute?.trackPoints ?? []}
-          replayReturnFrom={fromParam}
-          canManageGallery={canModerate}
-          renderBeforeGallery={
-            <>
-              <RouteMyRankPanel routeId={route.id} replayReturnFrom={fromParam} />
-              <button
-                type="button"
-                onClick={() =>
-                  routeId &&
-                  router.push(`/dashboard/routes/route-ranking?id=${encodeURIComponent(routeId)}`)
-                }
-                className="w-full py-4 bg-gdh-card hover:bg-white/5 border border-white/10 text-white font-semibold rounded-2xl transition-colors flex items-center justify-center gap-2"
-              >
-                <Trophy size={20} className="text-amber-500" />
-                Ver ranking completo
-              </button>
-            </>
-          }
-        />
+        {route.is_public ? (
+          <RouteOverviewShowcaseSection
+            routeId={route.id}
+            routeName={route.name}
+            routeTrackPoints={domainRoute?.trackPoints ?? []}
+            replayReturnFrom={fromParam}
+            canManageGallery={canModerate}
+            renderBeforeGallery={
+              <>
+                <RouteMyRankPanel routeId={route.id} replayReturnFrom={fromParam} />
+                <button
+                  type="button"
+                  onClick={() =>
+                    routeId &&
+                    router.push(`/dashboard/routes/route-ranking?id=${encodeURIComponent(routeId)}`)
+                  }
+                  className="w-full py-4 bg-gdh-card hover:bg-white/5 border border-white/10 text-white font-semibold rounded-2xl transition-colors flex items-center justify-center gap-2"
+                >
+                  <Trophy size={20} className="text-gdh-brand-highlight" />
+                  Ver ranking completo
+                </button>
+              </>
+            }
+          />
+        ) : null}
       </main>
         </>
       )}
 
       {deleteRouteModalOpen && (
         <div
-          className="fixed inset-0 z-[12000] flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-[12000] flex items-start justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-route-title"

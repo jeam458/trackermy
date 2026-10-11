@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import {
   Bell,
@@ -54,6 +55,7 @@ interface UserProfile {
 
 export default function NotificationsPage() {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const supabase = createClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const bikeFileInputRef = useRef<HTMLInputElement>(null)
@@ -269,7 +271,7 @@ export default function NotificationsPage() {
         leading={
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={goDashboardBack}
             className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
             aria-label="Volver"
           >

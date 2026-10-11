@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/core/infrastructure/supabase/client'
 import { GuardDhSplashScreen } from '@/components/brand/GuardDhSplashScreen'
+import { getAuthUserOrNull } from '@/lib/authSession'
 
 const SPLASH_MS = 1600
 
@@ -24,10 +24,7 @@ export function HomeEntryClient() {
     let cancelled = false
     void (async () => {
       try {
-        const supabase = createClient()
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
+        const user = await getAuthUserOrNull()
         if (cancelled) return
         if (user) router.replace('/dashboard')
         else router.replace('/login')

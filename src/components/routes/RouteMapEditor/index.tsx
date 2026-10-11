@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useEffect, useRef, useCallback, useMemo } from 'react'
 import type maplibregl from 'maplibre-gl'
@@ -14,7 +14,7 @@ import {
   MAPLIBRE_STYLE_NATURAL_LIGHT,
 } from '@/lib/maplibreAppStyles'
 
-import type { MapPoint, RouteMapEditorProps, RouteMapViewerProps } from './types'
+import type { MapPoint, RouteMapEditorProps, RouteMapViewerProps, SquadPeerMapMarker } from './types'
 import {
   hexToRgba,
   normalizeRecordingAccent,
@@ -157,6 +157,34 @@ function LiveGpsPin() {
   )
 }
 
+function SquadPeerMarkerContent({
+  displayName,
+  avatarUrl,
+}: {
+  displayName?: string | null
+  avatarUrl?: string | null
+}) {
+  if (avatarUrl?.trim()) {
+    const u = encodeURI(avatarUrl.trim())
+    return (
+      <MarkerContent className="bg-transparent p-0 shadow-none">
+        <div className="flex h-9 w-9 items-center justify-center rounded-full border-[3px] border-cyan-400 bg-slate-900 p-[2px] shadow-lg">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={u} alt="" className="h-full w-full rounded-full object-cover" />
+        </div>
+      </MarkerContent>
+    )
+  }
+  const initial = (displayName ?? 'R').slice(0, 1).toUpperCase()
+  return (
+    <MarkerContent className="bg-transparent p-0 shadow-none">
+      <div className="flex h-9 w-9 items-center justify-center rounded-full border-[3px] border-cyan-400 bg-cyan-500/20 text-xs font-bold text-cyan-100 shadow-lg">
+        {initial}
+      </div>
+    </MarkerContent>
+  )
+}
+
 export function RouteMapEditor({
   startPoint,
   endPoint,
@@ -187,6 +215,7 @@ export function RouteMapEditor({
   lockToNetwork = false,
   lockToNetworkMaxSnapMeters,
   lockToNetworkMode = 'both',
+  squadPeerMarkers = [],
 }: RouteMapEditorProps) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const mapContainerResizeRef = useRef<HTMLDivElement | null>(null)
@@ -318,7 +347,7 @@ export function RouteMapEditor({
       className={`relative w-full ${fillViewport ? 'h-full min-h-0' : ''}`}
     >
       <div
-        className={`w-full overflow-hidden rounded-lg ${fillViewport ? 'h-full min-h-0' : 'min-h-[400px]'}`}
+        className={`w-full overflow-hidden ${fillViewport ? 'h-full min-h-0 rounded-none' : 'min-h-[400px] rounded-lg'}`}
         style={{
           minHeight: fillViewport ? '100%' : '400px',
           height: fillViewport ? '100%' : undefined,
@@ -329,7 +358,7 @@ export function RouteMapEditor({
           ref={mapRef}
           theme="dark"
           forceStyle={forceStyle}
-          className="map-dark-ui h-full min-h-[inherit] w-full rounded-lg [&_.maplibregl-ctrl-attrib]:!text-[10px] [&_.maplibregl-ctrl-attrib]:!text-slate-400"
+          className={`map-dark-ui h-full min-h-[inherit] w-full [&_.maplibregl-ctrl-attrib]:!text-[10px] [&_.maplibregl-ctrl-attrib]:!text-slate-400 ${fillViewport ? 'rounded-none' : 'rounded-lg'}`}
           center={mapCenterLngLat}
           zoom={zoom}
           minZoom={3}
@@ -505,13 +534,32 @@ export function RouteMapEditor({
           </MapMarker>
         )}
 
+        {liveRecording &&
+          squadPeerMarkers.map((peer: SquadPeerMapMarker) => (
+            <MapMarker
+              key={`squad-peer-${peer.userId}`}
+              longitude={peer.longitude}
+              latitude={peer.latitude}
+            >
+              <SquadPeerMarkerContent displayName={peer.displayName} avatarUrl={peer.avatarUrl} />
+              <MarkerPopup className="max-w-62 border border-white/10 bg-slate-900 p-2 text-slate-100 shadow-xl">
+                <div className="p-2">
+                  <strong className="text-cyan-300">{peer.displayName ?? 'Rider del squad'}</strong>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {peer.latitude.toFixed(6)}, {peer.longitude.toFixed(6)}
+                  </p>
+                </div>
+              </MarkerPopup>
+            </MapMarker>
+          ))}
+
         {(liveMarkerIdx ?? trackPoints.map((_, i) => i)).map((index) => {
           const point = trackPoints[index]
           if (!point) return null
           const r = liveRecording ? 3 : 8
           const w = liveRecording ? 1 : 2
-          const fill = liveRecording ? recordingAccent : '#e37845'
-          const stroke = liveRecording ? hexToRgba(recordingAccent, 0.55) : '#e37845'
+          const fill = liveRecording ? recordingAccent : '#d98544'
+          const stroke = liveRecording ? hexToRgba(recordingAccent, 0.55) : '#d98544'
           return (
             <MapMarker
               key={liveRecording ? `live-tp-${index}` : `tp-${index}`}

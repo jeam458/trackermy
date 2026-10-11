@@ -552,38 +552,40 @@ export default function ProfilePage() {
           </DashboardAppTopBarTrailingCluster>
         }
       >
-        <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{p.language.label}</p>
-            <p className="mt-0.5 hidden text-[11px] text-slate-500 sm:block">{p.language.hint}</p>
+        {isEditing ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{p.language.label}</p>
+              <p className="mt-0.5 hidden text-[11px] text-slate-500 sm:block">{p.language.hint}</p>
+            </div>
+            <div className="inline-flex shrink-0 rounded-xl border border-white/10 bg-white/5 p-0.5">
+              <button
+                type="button"
+                onClick={() => void persistLang('es')}
+                aria-label={p.language.ariaEs}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  locale === 'es'
+                    ? 'border border-gdh-brand/40 bg-gdh-brand/25 text-gdh-brand-highlight'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {p.language.optionEs}
+              </button>
+              <button
+                type="button"
+                onClick={() => void persistLang('en')}
+                aria-label={p.language.ariaEn}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  locale === 'en'
+                    ? 'border border-gdh-brand/40 bg-gdh-brand/25 text-gdh-brand-highlight'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {p.language.optionEn}
+              </button>
+            </div>
           </div>
-          <div className="inline-flex shrink-0 rounded-xl border border-white/10 bg-white/5 p-0.5">
-            <button
-              type="button"
-              onClick={() => void persistLang('es')}
-              aria-label={p.language.ariaEs}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                locale === 'es'
-                  ? 'border border-gdh-brand/40 bg-gdh-brand/25 text-gdh-brand-highlight'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {p.language.optionEs}
-            </button>
-            <button
-              type="button"
-              onClick={() => void persistLang('en')}
-              aria-label={p.language.ariaEn}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                locale === 'en'
-                  ? 'border border-gdh-brand/40 bg-gdh-brand/25 text-gdh-brand-highlight'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {p.language.optionEn}
-            </button>
-          </div>
-        </div>
+        ) : null}
       </DashboardAppTopBar>
     </>
       }

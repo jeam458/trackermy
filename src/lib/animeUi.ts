@@ -71,20 +71,20 @@ function shimmerGradientCss(): string {
   }
   const h =
     typeof getComputedStyle === 'undefined'
-      ? '#e37845'
+      ? '#d98544'
       : getComputedStyle(document.documentElement).getPropertyValue('--gdh-brand-highlight').trim() ||
-        '#e37845'
+        '#d98544'
   const core =
     typeof getComputedStyle === 'undefined'
-      ? '#c55a2f'
-      : getComputedStyle(document.documentElement).getPropertyValue('--gdh-brand').trim() || '#c55a2f'
+      ? '#507da0'
+      : getComputedStyle(document.documentElement).getPropertyValue('--gdh-brand').trim() || '#507da0'
 
   /**
-   * Protección SSR: valores por defecto PATT (`#e37845`, `#c55a2f`) si falta cascada CSS.
+   * Protección SSR: valores por defecto BLU3 (`#d98544`, `#507da0`) si falta cascada CSS.
    * Evita teal/púrpura genéricos (anti-slop tipo Impeccable).
    */
-  const safeHl = /^#|^rgb|^hsla?/i.test(h) ? h : '#e37845'
-  const safeCore = /^#|^rgb|^hsla?/i.test(core) ? core : '#c55a2f'
+  const safeHl = /^#|^rgb|^hsla?/i.test(h) ? h : '#d98544'
+  const safeCore = /^#|^rgb|^hsla?/i.test(core) ? core : '#507da0'
   return `linear-gradient(90deg, transparent 0%, color-mix(in srgb, ${safeHl} 18%, transparent) 44%, color-mix(in srgb, ${safeCore} 14%, transparent) 56%, transparent 100%)`
 }
 

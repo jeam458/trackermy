@@ -14,8 +14,8 @@ export function GuardDhPetBodySvg() {
           <stop offset="100%" stopColor="#292524" />
         </radialGradient>
         <linearGradient id="gdh-helmet-grad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#e37845" />
-          <stop offset="55%" stopColor="#c55a2f" />
+          <stop offset="0%" stopColor="#d98544" />
+          <stop offset="55%" stopColor="#507da0" />
           <stop offset="100%" stopColor="#8f3d1f" />
         </linearGradient>
         <filter id="gdh-soft" x="-8%" y="-8%" width="116%" height="116%">

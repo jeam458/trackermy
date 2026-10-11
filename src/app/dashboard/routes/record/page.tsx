@@ -1,4 +1,4 @@
-'use client'
+﻿'use client'
 
 import { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, Suspense } from 'react'
 import { animate } from 'animejs'
@@ -23,8 +23,14 @@ import {
   haversineMeters,
   openAppLocationSettings,
 } from '@/services/recordingLocationPreflight'
+import {
+  ensureNativeRideReadiness,
+  openRideBatterySettings,
+  requestRideBatteryExemption,
+} from '@/services/nativeRideReadiness'
 import { toast } from '@/lib/toast'
 import { getAuthUserOrNull } from '@/lib/authSession'
+import { dashboardBackHref } from '@/lib/dashboard/dashboardBack'
 import { logRouteTrackDiagnostics } from '@/lib/routeTrackDiagnostics'
 import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
@@ -36,8 +42,19 @@ import {
   ROUTE_ATTEMPT_MAX_OFF_ROUTE_M,
   ROUTE_ATTEMPT_START_END_RADIUS_M,
 } from '@/lib/routeAttemptConstants'
+import { isCloseEnoughToArmStart } from '@/lib/startArmProximity'
+import {
+  burstSmoothDistanceM,
+  createDistanceSmoother,
+} from '@/lib/distanceToStartSmooth'
 import { savePrivateFreeRide } from '@/lib/saveRecordedFreeRide'
 import { savePublishedRouteAttempt } from '@/lib/savePublishedRouteAttempt'
+import { processGoProClipsAfterAttempt } from '@/services/gopro/processGoProClipsAfterAttempt'
+import { resolveGpsT0EpochMs } from '@/services/gopro/computeVideoGpsOffsetMs'
+import { readPreferredGoProDevice } from '@/services/gopro/goproPreferredDevice'
+import { useSquadSession } from '@/hooks/useSquadSession'
+import { useSquadLivePositions } from '@/hooks/useSquadLivePositions'
+import { useGoProSession } from '@/hooks/useGoProSession'
 import type { RouteAttemptGatesConfig } from '@/hooks/useGPSRecorder'
 import type { RouteTrackType } from '@/core/domain/Route'
 import type { GPSPoint } from '@/services/RoutePerformanceService'
@@ -47,6 +64,10 @@ import { RecordExistingRouteStatus } from './components/RecordExistingRouteStatu
 import { RecordSaveModal } from './components/RecordSaveModal'
 import { CountdownOverlay } from './components/CountdownOverlay'
 import { EntryChoiceModal } from './components/EntryChoiceModal'
+import { SquadLobbyModal } from './components/SquadLobbyModal'
+import { GoProPickerModal } from './components/GoProPickerModal'
+import { GoProStatusChip } from './components/GoProStatusChip'
+import { BackgroundRideHint } from '@/components/recording/BackgroundRideHint'
 import { RecordingStatsPanel } from './components/RecordingStatsPanel'
 import { RouteSetupPanel } from './components/RouteSetupPanel'
 import { CreateRouteModal } from './components/CreateRouteModal'
@@ -59,7 +80,11 @@ import {
 } from '@/app/dashboard/components/DashboardAppTopBar'
 import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
 import { MobileScreen } from '@/components/ui/mobile-primitives'
-import { RECORD_SCREEN_ENTRY_QUERY } from '@/lib/recordScreenEntry'
+import {
+  clearRecordDeepLinkCache,
+  RECORD_DEEP_LINK_CACHE_KEY,
+  RECORD_SCREEN_ENTRY_QUERY,
+} from '@/lib/recordScreenEntry'
 import { cn } from '@/lib/utils'
 import { downloadTileRegion, listOfflineTileRegions } from '@/lib/tileOfflineCache'
 import {
@@ -67,8 +92,7 @@ import {
   X,
   Navigation,
   Crosshair,
-  Maximize2,
-  Minimize2,
+  Users,
 } from 'lucide-react'
 
 const SelectedRoutePreviewMap = dynamic(
@@ -86,10 +110,8 @@ const SelectedRoutePreviewMap = dynamic(
   }
 )
 
-/** Distancia máxima al partidor para armar grabación (el cronómetro exige menos, vía radio efectivo). */
-const PROXIMITY_ARM_M = ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M
+/** Distancia máxima nominal al partidor; el armado real usa precisión GPS (`isCloseEnoughToArmStart`). */
 const COUNTDOWN_STROKE_LEN = 264
-const RECORD_DEEP_LINK_CACHE_KEY = 'record:deep-link-route-id'
 
 /** Longitud del trazado en km si la BD viene en 0 o vacía */
 function routePathKmFromTrack(r: Route): number {
@@ -264,8 +286,18 @@ export default function RecordRoutePage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const pathname = usePathname()
+  const squadCodeFromUrl = (searchParams.get('squad') ?? '').trim().toUpperCase() || null
   const countdownGradientId = useId().replace(/:/g, '')
   const recordingTargetRef = useRef<'new' | { routeId: string }>('new')
+  const rideSessionIdRef = useRef(`ride-${Date.now()}`)
+  const recordingStartedAtRef = useRef(0)
+  const squadT0HandledRef = useRef<number | null>(null)
+  const handleStartRef = useRef<() => Promise<void>>(async () => {})
+  const isRecordingRef = useRef(false)
+  const isPausedRef = useRef(false)
+  const armBusyRef = useRef(false)
+  /** Suavizado distancia→partida (evita saltos 15↔40 m). */
+  const distanceToStartSmoothRef = useRef(createDistanceSmoother())
   const [user, setUser] = useState<User | null>(null)
   /** 3 → 2 → 1 → inicia grabación */
   const [armCountdown, setArmCountdown] = useState<number | null>(null)
@@ -274,6 +306,8 @@ export default function RecordRoutePage() {
   const [routeDescription, setRouteDescription] = useState('')
   const [createRouteModalOpen, setCreateRouteModalOpen] = useState(false)
   const [entryChoiceModalOpen, setEntryChoiceModalOpen] = useState(false)
+  const [squadLobbyOpen, setSquadLobbyOpen] = useState(false)
+  const [goproPickerOpen, setGoproPickerOpen] = useState(false)
   const [newRouteDraftName, setNewRouteDraftName] = useState('')
   const [newRouteDraftDescription, setNewRouteDraftDescription] = useState('')
   const entryChoiceShownRef = useRef(false)
@@ -331,8 +365,6 @@ export default function RecordRoutePage() {
   const [routeSetupOpen, setRouteSetupOpen] = useState(false)
   /** Modo compacto: solo buscador + selector de ruta existente. */
   const [routeSetupExistingOnly, setRouteSetupExistingOnly] = useState(false)
-  /** Solo con icono maximizar; por defecto el mapa tiene alto acotado (barra inferior siempre visible). */
-  const [mapMaximized, setMapMaximized] = useState(false)
   const [distanceToStartM, setDistanceToStartM] = useState<number | null>(null)
   const [checkingPosition, setCheckingPosition] = useState(false)
   const [startingArm, setStartingArm] = useState(false)
@@ -406,7 +438,9 @@ export default function RecordRoutePage() {
     }
   }, [selectedRouteForPreview])
 
-  const onRecordingStoppedRef = useRef<(pts: MapPoint[]) => void>(() => {})
+  const onRecordingStoppedRef = useRef<
+    (pts: MapPoint[], meta?: { gateTiming: import('@/lib/routeAttemptGateTiming').RouteAttemptGateTiming | null }) => void
+  >(() => {})
   const finalizeInFlightRef = useRef(false)
 
   // Hook de grabación GPS
@@ -425,6 +459,8 @@ export default function RecordRoutePage() {
     distanceMetersToEnd,
     routeAttemptGateTiming,
     startGateCrossed,
+    recordingPauseIntervals,
+    lastStopReason,
     startRecording,
     stopRecording,
     pauseRecording,
@@ -446,8 +482,149 @@ export default function RecordRoutePage() {
     liveReferenceHmmEnabled: true,
     liveReferenceHmmWindow: 12,
     kalmanAccuracyWeighted: true,
-    onRecordingStopped: (pts) => onRecordingStoppedRef.current(pts),
+    onRecordingStopped: (pts, meta) => onRecordingStoppedRef.current(pts, meta),
+    onOffRouteAbort: () => {
+      toast.warning(
+        'Fuera de ruta',
+        'Te alejaste de la ruta trazada. La bajada se cancelará automáticamente.',
+        { duration: 9000 }
+      )
+    },
   })
+
+  isRecordingRef.current = isRecording
+  isPausedRef.current = isPaused
+  armBusyRef.current = armCountdown !== null || startingArm
+
+  /** Toasts: GPS de la app on/off (sin diálogos; solo aviso). */
+  const wasGpsRecordingRef = useRef(false)
+  useEffect(() => {
+    if (isRecording && !wasGpsRecordingRef.current) {
+      toast.info('GPS', 'Seguimiento activado', { duration: 2800 })
+    } else if (!isRecording && wasGpsRecordingRef.current) {
+      toast.info('GPS', 'Seguimiento desactivado', { duration: 2800 })
+    }
+    wasGpsRecordingRef.current = isRecording
+  }, [isRecording])
+
+  const squadRouteName =
+    routes.find((route) => route.id === selectedRouteId)?.name ??
+    (selectedRouteSnapshot?.id === selectedRouteId ? selectedRouteSnapshot.name : null)
+
+  const squadSession = useSquadSession({
+    routeId: selectedRouteId,
+    routeName: squadRouteName,
+    userId: user?.id ?? null,
+    hostName: user?.fullName ?? null,
+  })
+
+  const goPro = useGoProSession(
+    {
+      gpsRecording: isRecording,
+      gpsPaused: isPaused,
+      startGateCrossed,
+      hasPublishedGates: Boolean(routeAttemptGates),
+    },
+    {
+      onRemotePause: () => {
+        if (isRecordingRef.current && !isPausedRef.current) pauseRecording()
+      },
+      onRemoteResume: () => {
+        if (isRecordingRef.current && isPausedRef.current) resumeRecording()
+      },
+      onRemoteStartRecording: () => {
+        if (isRecordingRef.current || armBusyRef.current) return
+        // Sin ruta seleccionada = ruta libre; con ruta publicada, handleStart valida proximidad.
+        toast.info('GoPro REC', 'Arrancando el recorrido en PATT…', { duration: 3500 })
+        void handleStartRef.current()
+      },
+    },
+  )
+  const importGoProClipsRef = useRef(goPro.importClips)
+  importGoProClipsRef.current = goPro.importClips
+  const goProOffsetRef = useRef(goPro.getVideoGpsOffsetMs)
+  goProOffsetRef.current = goPro.getVideoGpsOffsetMs
+
+  // Reconectar cámara preferida al entrar a Grabar (si hay vínculo guardado).
+  useEffect(() => {
+    if (goPro.isConnected) return
+    const pref = readPreferredGoProDevice()
+    if (!pref) return
+    void goPro.reconnectPreferred().then((ok) => {
+      if (ok) {
+        toast.success('GoPro lista', pref.name, { duration: 3500 })
+      }
+    })
+    // solo al montar
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const squadLivePosition = useMemo(() => {
+    if (!isRecording) return null
+    const last = points.length > 0 ? points[points.length - 1]! : null
+    if (last) {
+      return {
+        latitude: last.latitude,
+        longitude: last.longitude,
+        speedMps: currentSpeed,
+        accuracyM: currentAccuracy,
+      }
+    }
+    if (mapBootstrapPos) {
+      return {
+        latitude: mapBootstrapPos[0],
+        longitude: mapBootstrapPos[1],
+        speedMps: currentSpeed,
+        accuracyM: currentAccuracy,
+      }
+    }
+    return null
+  }, [isRecording, points, mapBootstrapPos, currentSpeed, currentAccuracy])
+
+  const { peerMarkers: squadPeerMarkers } = useSquadLivePositions({
+    sessionId: squadSession.sessionId,
+    currentUserId: user?.id ?? null,
+    position: squadLivePosition,
+    enabled: isRecording && Boolean(squadSession.sessionId),
+  })
+
+  const linkSquadAttemptIfNeeded = useCallback(
+    async (attemptId: string | undefined) => {
+      if (!attemptId) return
+      await squadSession.attachAttempt(attemptId)
+    },
+    [squadSession]
+  )
+
+  const tryGoProPostSave = useCallback(
+    async (attemptId: string, finalPts: MapPoint[]) => {
+      if (!user) return []
+      const gpsT0 = resolveGpsT0EpochMs(
+        routeAttemptGateTiming,
+        recordingStartedAtRef.current,
+        finalPts
+      )
+      const offsetMs = goProOffsetRef.current(gpsT0)
+      try {
+        squadSession.noteRideMedia(rideSessionIdRef.current, offsetMs)
+        return await processGoProClipsAfterAttempt({
+          importClips: (rid, aid) => importGoProClipsRef.current(rid, aid),
+          rideSessionId: rideSessionIdRef.current,
+          attemptId,
+          userId: user.id,
+          videoGpsOffsetMs: offsetMs,
+        })
+      } catch {
+        return []
+      }
+    },
+    [user, routeAttemptGateTiming, squadSession]
+  )
+
+  useEffect(() => {
+    if (!user || !squadCodeFromUrl || squadSession.isInSquad) return
+    setSquadLobbyOpen(true)
+  }, [user, squadCodeFromUrl, squadSession.isInSquad])
 
   useEffect(() => {
     if (!gpsError) return
@@ -610,17 +787,28 @@ export default function RecordRoutePage() {
         setMapShowsRiderAvatar(true)
         setMapFlyBump((n) => n + 1)
         const d = haversineMeters(pos.latitude, pos.longitude, r.startCoord[0], r.startCoord[1])
-        setDistanceToStartM(d)
-        if (d > PROXIMITY_ARM_M) {
+        distanceToStartSmoothRef.current.reset()
+        const smoothed = distanceToStartSmoothRef.current.push(d, pos.accuracy)
+        setDistanceToStartM(smoothed)
+        const arm = isCloseEnoughToArmStart(smoothed, pos.accuracy)
+        if (!arm.ok) {
           toast.warning(
             'Aún lejos del partidor',
-            `Estás a ${Math.round(d)} m del inicio. Acércate a ≤ ${PROXIMITY_ARM_M} m para habilitar «Iniciar ruta».`,
+            `Estás a ~${Math.round(smoothed)} m del inicio (zona ~${Math.round(arm.armMaxM)} m${
+              pos.accuracy != null ? `, GPS ±${Math.round(pos.accuracy)} m` : ''
+            }). Acércate para habilitar «Iniciar ruta».`,
             { duration: 7800 }
           )
         } else {
-          toast.success('Ruta lista', `Estás a ${Math.round(d)} m del partidor.`)
+          toast.success(
+            'Ruta lista',
+            `Estás a ~${Math.round(smoothed)} m del partidor${
+              pos.accuracy != null ? ` (GPS ±${Math.round(pos.accuracy)} m)` : ''
+            }.`
+          )
         }
       } catch {
+        distanceToStartSmoothRef.current.reset()
         setDistanceToStartM(null)
       }
       return true
@@ -714,9 +902,11 @@ export default function RecordRoutePage() {
         setMapShowsRiderAvatar(true)
         setMapFlyBump((n) => n + 1)
         const d = haversineMeters(pos.latitude, pos.longitude, r.startCoord[0], r.startCoord[1])
-        setDistanceToStartM(d)
+        distanceToStartSmoothRef.current.reset()
+        setDistanceToStartM(distanceToStartSmoothRef.current.push(d, pos.accuracy))
       } catch {
         if (cancelled) return
+        distanceToStartSmoothRef.current.reset()
         setDistanceToStartM(null)
       }
     })()
@@ -956,16 +1146,21 @@ export default function RecordRoutePage() {
     setNewRouteSelectedName(name)
   }, [handleNuevaRutaLibre, newRouteDraftDescription, newRouteDraftName])
 
-  /** FAB del bottom nav u otros enlaces: `?entry=free|new|existing` evita el modal inicial y aplica el modo. */
+  /** FAB del bottom nav u otros enlaces: `?entry=free|new|existing|squad` evita el modal inicial y aplica el modo. */
   useLayoutEffect(() => {
     const raw = (searchParams.get(RECORD_SCREEN_ENTRY_QUERY) ?? '').trim()
-    if (raw !== 'free' && raw !== 'new' && raw !== 'existing') return
+    if (raw !== 'free' && raw !== 'new' && raw !== 'existing' && raw !== 'squad') return
 
     entryChoiceShownRef.current = true
     setEntryChoiceModalOpen(false)
+    // Entrada explícita desde el Play global: no reaplicar la ruta de un detalle anterior.
+    clearRecordDeepLinkCache()
+    setRecordingEntryFromDetail(false)
 
     const next = new URLSearchParams(searchParams.toString())
     next.delete(RECORD_SCREEN_ENTRY_QUERY)
+    // Si venía un routeId residual en la URL junto a entry=, lo quitamos.
+    next.delete('routeId')
     const qs = next.toString()
     router.replace(qs ? `/dashboard/routes/record?${qs}` : '/dashboard/routes/record', { scroll: false })
 
@@ -978,6 +1173,8 @@ export default function RecordRoutePage() {
         setNewRouteDraftName(routeName)
         setNewRouteDraftDescription(routeDescription)
         setCreateRouteModalOpen(true)
+      } else if (raw === 'squad') {
+        setSquadLobbyOpen(true)
       } else {
         setRouteSetupExistingOnly(true)
         setRouteSetupOpen(true)
@@ -989,10 +1186,18 @@ export default function RecordRoutePage() {
     }
   }, [searchParams, router, handleNuevaRutaLibre, routeName, routeDescription])
 
-  // Si otro flujo limpia `?routeId=...` inesperadamente, rehidratar desde caché temporal.
+  // Si otro flujo limpia `?routeId=...` inesperadamente *durante* el flujo desde ficha,
+  // rehidratar solo en ese contexto (nunca tras salir al Play global / entry=).
   useEffect(() => {
     if (urlRecordRouteId || selectedRouteId) return
     if (typeof window === 'undefined') return
+    const entry = (new URLSearchParams(window.location.search).get(RECORD_SCREEN_ENTRY_QUERY) ?? '').trim()
+    if (entry === 'free' || entry === 'new' || entry === 'existing' || entry === 'squad') return
+    // Sin candado de detalle: no secuestrar visitas nuevas a Grabar.
+    if (!recordingEntryFromDetail) {
+      clearRecordDeepLinkCache()
+      return
+    }
     const raw = window.sessionStorage.getItem(RECORD_DEEP_LINK_CACHE_KEY)
     if (!raw) return
     try {
@@ -1014,7 +1219,7 @@ export default function RecordRoutePage() {
     } catch {
       window.sessionStorage.removeItem(RECORD_DEEP_LINK_CACHE_KEY)
     }
-  }, [router, selectedRouteId, urlRecordRouteId])
+  }, [router, selectedRouteId, urlRecordRouteId, recordingEntryFromDetail])
 
   // Candado: si estamos en flujo desde detalle y hay ruta seleccionada,
   // nunca dejar la URL sin `routeId`.
@@ -1072,6 +1277,7 @@ export default function RecordRoutePage() {
 
   const refreshDistanceToSelectedRoute = useCallback(async () => {
     if (!selectedRouteId) {
+      distanceToStartSmoothRef.current.reset()
       setDistanceToStartM(null)
       return
     }
@@ -1079,18 +1285,36 @@ export default function RecordRoutePage() {
     if (!route) return
     setCheckingPosition(true)
     try {
-      const pos = await getQuickPosition()
-      setMapBootstrapPos([pos.latitude, pos.longitude])
-      setMapBootstrapAccuracy(pos.accuracy)
-      setDistanceToStartM(
-        haversineMeters(
-          pos.latitude,
-          pos.longitude,
-          route.startCoord[0],
-          route.startCoord[1]
-        )
+      distanceToStartSmoothRef.current.reset()
+      const burst = await burstSmoothDistanceM({
+        sampleCount: 4,
+        gapMs: 260,
+        smoother: distanceToStartSmoothRef.current,
+        read: async () => {
+          const pos = await getQuickPosition()
+          setMapBootstrapPos([pos.latitude, pos.longitude])
+          setMapBootstrapAccuracy(pos.accuracy)
+          return {
+            meters: haversineMeters(
+              pos.latitude,
+              pos.longitude,
+              route.startCoord[0],
+              route.startCoord[1]
+            ),
+            accuracyM: pos.accuracy,
+          }
+        },
+      })
+      setDistanceToStartM(burst.meters)
+      toast.info(
+        'Distancia suavizada',
+        `~${Math.round(burst.meters)} m al partidor (${burst.samples} lecturas${
+          burst.accuracyM != null ? `, GPS ±${Math.round(burst.accuracyM)} m` : ''
+        }).`,
+        { duration: 4200 }
       )
     } catch {
+      distanceToStartSmoothRef.current.reset()
       setDistanceToStartM(null)
       toast.warning(
         'Sin posición',
@@ -1104,6 +1328,7 @@ export default function RecordRoutePage() {
 
   useEffect(() => {
     if (!selectedRouteId) {
+      distanceToStartSmoothRef.current.reset()
       setDistanceToStartM(null)
       return
     }
@@ -1111,9 +1336,10 @@ export default function RecordRoutePage() {
     void refreshDistanceToSelectedRoute()
   }, [selectedRouteId, routes, selectedRouteSnapshot, resolveRouteForDistance, refreshDistanceToSelectedRoute])
 
-  /** Con ruta elegida, refresca posición en vivo (fixes frescos, sin caché). */
+  /** Con ruta elegida, GPS solo en preparación (no al guardar/descargar clips). */
   useEffect(() => {
     if (!selectedRouteId || isRecording) return
+    if (isSaving || showSaveModal || goPro.busy) return
     if (typeof navigator === 'undefined' || !navigator.geolocation) return
     const route = resolveRouteForDistance()
     if (!route) return
@@ -1129,29 +1355,41 @@ export default function RecordRoutePage() {
         setMapBootstrapPos([lat, lng])
         setMapBootstrapAccuracy(acc)
         setMapShowsRiderAvatar(true)
-        setDistanceToStartM(
-          haversineMeters(lat, lng, route.startCoord[0], route.startCoord[1])
-        )
+        const raw = haversineMeters(lat, lng, route.startCoord[0], route.startCoord[1])
+        setDistanceToStartM(distanceToStartSmoothRef.current.push(raw, acc))
       },
       () => {},
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     )
     return () => navigator.geolocation.clearWatch(watchId)
-  }, [selectedRouteId, isRecording, resolveRouteForDistance])
+  }, [
+    selectedRouteId,
+    isRecording,
+    isSaving,
+    showSaveModal,
+    goPro.busy,
+    resolveRouteForDistance,
+  ])
 
   useEffect(() => {
     if (armCountdown === null) return
     if (armCountdown <= 1) {
       const id = window.setTimeout(() => {
         setStopGateError(null)
+        rideSessionIdRef.current = `ride-${Date.now()}`
+        recordingStartedAtRef.current = Date.now()
+        goPro.beginRideSession()
         startRecording()
+        if (squadSession.isHost && squadSession.sessionId) {
+          void squadSession.updateStatus('recording', Date.now())
+        }
         setArmCountdown(null)
       }, 900)
       return () => window.clearTimeout(id)
     }
     const id = window.setTimeout(() => setArmCountdown(armCountdown - 1), 900)
     return () => window.clearTimeout(id)
-  }, [armCountdown, startRecording])
+  }, [armCountdown, startRecording, squadSession.isHost, squadSession.sessionId, squadSession.updateStatus, goPro.beginRideSession])
 
   // Calcular distancia total
   const calculateDistance = () => {
@@ -1183,34 +1421,123 @@ export default function RecordRoutePage() {
   const handleStart = async () => {
     setStartingArm(true)
     try {
+      // Ruta libre = sin selectedRouteId. No exigir proximidad.
       if (selectedRouteId) {
-        if (
-          distanceToStartM === null ||
-          distanceToStartM > PROXIMITY_ARM_M
-        ) {
+        const route = resolveRouteForDistance()
+        let distM = distanceToStartM
+        let accM = mapBootstrapAccuracy
+
+        // Burst corto + suavizado: fix fresco sin spike de un solo sample.
+        try {
+          distanceToStartSmoothRef.current.reset()
+          const burst = await burstSmoothDistanceM({
+            sampleCount: 3,
+            gapMs: 220,
+            smoother: distanceToStartSmoothRef.current,
+            read: async () => {
+              const fix = await getQuickPosition()
+              setMapBootstrapPos([fix.latitude, fix.longitude])
+              setMapBootstrapAccuracy(fix.accuracy)
+              accM = fix.accuracy
+              if (!route) return { meters: 0, accuracyM: fix.accuracy }
+              return {
+                meters: haversineMeters(
+                  fix.latitude,
+                  fix.longitude,
+                  route.startCoord[0],
+                  route.startCoord[1]
+                ),
+                accuracyM: fix.accuracy,
+              }
+            },
+          })
+          if (route) {
+            distM = burst.meters
+            setDistanceToStartM(distM)
+          }
+        } catch {
+          /* usar última lectura en pantalla */
+        }
+
+        const arm = isCloseEnoughToArmStart(distM, accM)
+        if (!arm.ok) {
+          const accLabel =
+            accM != null && Number.isFinite(accM) ? ` · GPS ±${Math.round(accM)} m` : ''
           toast.warning(
             'Muy lejos del partidor',
-            `Para grabar debes estar a ≤ ${PROXIMITY_ARM_M} m del inicio (ahora: ${distanceToStartM != null ? Math.round(distanceToStartM) : 'sin lectura'} m). El cronómetro arranca al cruzar ~${ROUTE_ATTEMPT_START_END_RADIUS_M} m del partidor (más margen si el GPS es impreciso).`,
-            { duration: 9000 }
+            `Acércate más (ahora ~${distM != null ? Math.round(distM) : '—'} m; zona ≤ ${Math.round(arm.armMaxM)} m${accLabel}). El cronómetro no arranca al armar: espera el cruce del partidor (~${ROUTE_ATTEMPT_START_END_RADIUS_M} m, más margen si el GPS es impreciso).`,
+            { duration: 9500 }
           )
           return
+        }
+        if (accM != null && accM > 22) {
+          toast.info(
+            'GPS aproximado',
+            `Precisión ±${Math.round(accM)} m: PATT amplía la zona de partida para no bloquearte ni castigar el tiempo.`,
+            { duration: 5500 }
+          )
         }
         recordingTargetRef.current = { routeId: selectedRouteId }
       } else {
         recordingTargetRef.current = 'new'
       }
 
-      const loc = await ensureLocationForRecording()
-      if (!loc.ok) {
-        toast.warning('Activa tu GPS', loc.message, { duration: 6500 })
-        if (loc.openSettings) void openAppLocationSettings()
+      const ready = await ensureNativeRideReadiness()
+      if (!ready.ok) {
+        toast.warning('Preparación de bajada', ready.message, { duration: 9000 })
+        if (ready.openSettings) void openAppLocationSettings()
+        if (ready.needsBatteryExemption) {
+          void requestRideBatteryExemption()
+        } else if (ready.openBatterySettings) {
+          void openRideBatterySettings()
+        }
         return
       }
+      if (ready.batteryWarning) {
+        toast.warning('Batería', ready.batteryWarning, { duration: 7000 })
+        void requestRideBatteryExemption()
+      }
+
+      // No bloquear el countdown esperando Wi‑Fi de la GoPro.
+      if (!goPro.isConnected && goPro.state !== 'connecting') {
+        void goPro.reconnectPreferred().then((ok) => {
+          if (ok) toast.success('GoPro reconectada', 'Sincronizada con el recorrido.')
+        })
+      }
+
       setArmCountdown(3)
     } finally {
       setStartingArm(false)
     }
   }
+  handleStartRef.current = handleStart
+
+  useEffect(() => {
+    const routeId = squadSession.lobby?.session.route_id
+    if (!routeId || isRecording || selectedRouteId === routeId) return
+    setSelectedRouteId(routeId)
+  }, [squadSession.lobby?.session.route_id, isRecording, selectedRouteId])
+
+  useEffect(() => {
+    if (!squadSession.isInSquad || squadSession.isHost) return
+    const sess = squadSession.lobby?.session
+    if (!sess || sess.status !== 'recording' || !sess.t0_epoch_ms) return
+    if (isRecording || armCountdown !== null || startingArm) return
+    if (squadT0HandledRef.current === sess.t0_epoch_ms) return
+    squadT0HandledRef.current = sess.t0_epoch_ms
+    toast.info('Squad en marcha', 'El anfitrión inició la bajada. Preparando tu grabación…', {
+      duration: 7000,
+    })
+    void handleStartRef.current()
+  }, [
+    squadSession.isInSquad,
+    squadSession.isHost,
+    squadSession.lobby?.session?.status,
+    squadSession.lobby?.session?.t0_epoch_ms,
+    isRecording,
+    armCountdown,
+    startingArm,
+  ])
 
   // Manejar pausa/reanudar
   const handlePauseResume = () => {
@@ -1224,6 +1551,9 @@ export default function RecordRoutePage() {
   // Manejar detención (última toma de alta presión al cerrar = trazo hasta el destino real)
   const handleStop = () => {
     setStopGateError(null)
+    if (squadSession.isHost && squadSession.sessionId) {
+      void squadSession.updateStatus('finished')
+    }
     void stopRecording().catch((e) => {
       setStopGateError(
         e instanceof Error ? e.message : 'No se pudo finalizar la grabación'
@@ -1246,11 +1576,15 @@ export default function RecordRoutePage() {
 
   /** Tras detener: intento válido → guardado automático; incompleto / libre → modal. */
   const finalizeAfterStop = useCallback(
-    async (finalPts: MapPoint[]) => {
+    async (
+      finalPts: MapPoint[],
+      meta?: { gateTiming: typeof routeAttemptGateTiming }
+    ) => {
       if (finalizeInFlightRef.current || finalPts.length < 2) return
       finalizeInFlightRef.current = true
       setSaveError(null)
 
+      const timingForSave = meta?.gateTiming ?? routeAttemptGateTiming
       const target = recordingTargetRef.current
 
       try {
@@ -1264,18 +1598,58 @@ export default function RecordRoutePage() {
             routesInMemory: routes,
             offRouteFlag: routeAttemptOffRoute,
             startGateCrossed,
-            gateTiming: routeAttemptGateTiming,
+            gateTiming: timingForSave,
+            pauseIntervals: recordingPauseIntervals,
+            offRouteAborted: lastStopReason === 'off_route_abort',
+            fallAborted: lastStopReason === 'fall_abort',
           })
 
+          if (result.kind === 'queued_locally') {
+            toast.success(
+              'Bajada guardada en el teléfono',
+              'BLU3 la sube sola cuando haya señal. No se perdió.',
+              { duration: 7000 }
+            )
+            resetAfterPersist()
+            router.push('/dashboard/activity')
+            return
+          }
+
           if (result.kind === 'valid_attempt_saved') {
+            await linkSquadAttemptIfNeeded(result.attemptId)
+            const goproClips = await tryGoProPostSave(result.attemptId, finalPts)
+            if (goproClips.length > 0) {
+              toast.success(
+                'Vídeo GoPro',
+                goproClips.length === 1
+                  ? 'Clip vinculado a tu intento y copiado a la galería.'
+                  : `${goproClips.length} clips de esta bajada descargados y vinculados.`,
+              )
+            }
             toast.success(
               'Intento guardado',
               `Tu tiempo quedó registrado en «${result.routeName}».`,
               { duration: 6500 }
             )
             resetAfterPersist()
-            router.push(routeViewUrl(result.routeId, 'record'))
+            router.push(
+              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(result.attemptId)}&routeId=${encodeURIComponent(result.routeId)}&from=record`
+            )
             return
+          }
+
+          if (lastStopReason === 'off_route_abort') {
+            toast.info(
+              'Intento no válido',
+              'Saliste de la ruta publicada. Puedes guardarlo como recorrido libre en tu actividad.',
+              { duration: 9000 }
+            )
+          } else if (lastStopReason === 'fall_abort') {
+            toast.info(
+              'Recorrido cerrado por caída',
+              'Se guardará solo en tu actividad: no entra al ranking ni a las medias con quien llegó a meta.',
+              { duration: 9000 }
+            )
           }
 
           setIsSaving(false)
@@ -1287,6 +1661,33 @@ export default function RecordRoutePage() {
         setSaveContext('new')
         setShowSaveModal(true)
       } catch (err) {
+        if (target !== 'new' && user) {
+          const gpsT0 = resolveGpsT0EpochMs(
+            timingForSave,
+            recordingStartedAtRef.current,
+            finalPts
+          )
+          squadSession.rememberUnsyncedRide({
+            routeId: target.routeId,
+            userId: user.id,
+            points: finalPts.map((point) => ({
+              latitude: point.latitude,
+              longitude: point.longitude,
+              altitude: point.altitude,
+              accuracy: point.accuracy,
+              speed: point.speed,
+              timestamp: point.timestamp?.toISOString(),
+            })),
+            offRouteFlag: routeAttemptOffRoute,
+            startGateCrossed,
+            gateTiming: timingForSave,
+            pauseIntervals: recordingPauseIntervals,
+            offRouteAborted: lastStopReason === 'off_route_abort',
+            fallAborted: lastStopReason === 'fall_abort',
+            rideSessionId: rideSessionIdRef.current,
+            videoGpsOffsetMs: goProOffsetRef.current(gpsT0),
+          })
+        }
         setSaveError(err instanceof Error ? err.message : 'Error al guardar')
         setSaveContext(
           target === 'new' ? 'new' : { routeId: target.routeId }
@@ -1303,8 +1704,13 @@ export default function RecordRoutePage() {
       routeAttemptOffRoute,
       startGateCrossed,
       routeAttemptGateTiming,
+      recordingPauseIntervals,
+      lastStopReason,
       resetAfterPersist,
       router,
+      linkSquadAttemptIfNeeded,
+      tryGoProPostSave,
+      squadSession,
     ]
   )
 
@@ -1360,9 +1766,34 @@ export default function RecordRoutePage() {
           offRouteFlag: routeAttemptOffRoute,
           startGateCrossed,
           gateTiming: routeAttemptGateTiming,
+          pauseIntervals: recordingPauseIntervals,
+          offRouteAborted: lastStopReason === 'off_route_abort',
+          fallAborted: lastStopReason === 'fall_abort',
         })
 
+        if (attemptResult.kind === 'queued_locally') {
+          toast.success(
+            'Bajada guardada en el teléfono',
+            'BLU3 la sube sola cuando haya señal. No se perdió.',
+            { duration: 7000 }
+          )
+          setIsSaving(false)
+          resetAfterPersist()
+          router.push('/dashboard/activity')
+          return
+        }
+
         if (attemptResult.kind === 'valid_attempt_saved') {
+          await linkSquadAttemptIfNeeded(attemptResult.attemptId)
+          const goproClips = await tryGoProPostSave(attemptResult.attemptId, exportedPoints)
+          if (goproClips.length > 0) {
+            toast.success(
+              'Vídeo GoPro',
+              goproClips.length === 1
+                ? 'Clip vinculado a tu intento y copiado a la galería.'
+                : `${goproClips.length} clips de esta bajada descargados y vinculados.`,
+            )
+          }
           toast.success(
             'Intento guardado',
             `Tu tiempo quedó registrado en «${attemptResult.routeName}».`,
@@ -1370,16 +1801,27 @@ export default function RecordRoutePage() {
           )
           setIsSaving(false)
           resetAfterPersist()
-          router.push(routeViewUrl(routeId, 'record'))
+          router.push(
+            `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptResult.attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
+          )
           return
         }
 
         let routeForSnap = routes.find((r) => r.id === routeId)
         if (!routeForSnap || routeForSnap.trackPoints.length < 2) {
-          const repo = new SupabaseRouteRepository()
-          const fetched = await repo.getRouteById(routeId)
-          if (fetched && fetched.trackPoints.length >= 2) {
-            routeForSnap = fetched
+          try {
+            const repo = new SupabaseRouteRepository()
+            const fetched = await Promise.race([
+              repo.getRouteById(routeId),
+              new Promise<null>((resolve) => {
+                setTimeout(() => resolve(null), 4_000)
+              }),
+            ])
+            if (fetched && fetched.trackPoints.length >= 2) {
+              routeForSnap = fetched
+            }
+          } catch {
+            /* el nombre es opcional; el trazo ya se guarda en el teléfono */
           }
         }
 
@@ -1396,10 +1838,26 @@ export default function RecordRoutePage() {
             useOsmTrailSnap,
             sourceRouteName: routeForSnap?.name,
             gateTiming: routeAttemptGateTiming,
+            pauseIntervals: recordingPauseIntervals,
           })
+          if (saved.pendingSync) {
+            toast.success(
+              'Ruta guardada en el teléfono',
+              'BLU3 la sube sola cuando haya señal. No se perdió.',
+              { duration: 7000 }
+            )
+            setIsSaving(false)
+            resetAfterPersist()
+            router.push('/dashboard/activity')
+            return
+          }
+          const fallMsg =
+            attemptResult.outcome.reason === 'fall' || lastStopReason === 'fall_abort'
           toast.info(
-            'Guardado como ruta libre',
-            'Recorrido incompleto o fuera del trazado: solo aparece en tu actividad (sin ranking público).',
+            fallMsg ? 'Guardado tras caída' : 'Guardado como ruta libre',
+            fallMsg
+              ? 'Solo en tu actividad: no se mezcla con el ranking ni con las medias de quien llegó a meta.'
+              : 'Recorrido incompleto o fuera del trazado: solo aparece en tu actividad (sin ranking público).',
             { duration: 8000 }
           )
           void tryPersistRouteIconFromLocalAi({
@@ -1408,8 +1866,26 @@ export default function RecordRoutePage() {
             description: routeDescription.trim() || undefined,
             difficulty: 'Intermediate',
           })
+          await linkSquadAttemptIfNeeded(saved.attemptId)
+          if (saved.attemptId) {
+            const goproClips = await tryGoProPostSave(saved.attemptId, exportedPoints)
+            if (goproClips.length > 0) {
+              toast.success(
+                'Vídeo GoPro',
+                goproClips.length === 1
+                  ? 'Clip vinculado a tu recorrido libre.'
+                  : `${goproClips.length} clips vinculados a tu recorrido libre.`,
+              )
+            }
+          }
           resetAfterPersist()
-          router.push('/dashboard/activity')
+          if (saved.attemptId) {
+            router.push(
+              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(saved.attemptId)}&routeId=${encodeURIComponent(saved.routeId)}&from=record`
+            )
+          } else {
+            router.push('/dashboard/activity')
+          }
           return
         }
       }
@@ -1425,7 +1901,29 @@ export default function RecordRoutePage() {
         useOsmRoadSnap,
         useOsmTrailSnap,
         gateTiming: routeAttemptGateTiming,
+        pauseIntervals: recordingPauseIntervals,
       })
+
+      if (saved.pendingSync) {
+        toast.success(
+          'Ruta guardada en el teléfono',
+          'BLU3 la sube sola cuando haya señal. No se perdió.',
+          { duration: 7000 }
+        )
+        setIsSaving(false)
+        setShowSaveModal(false)
+        clearRecording()
+        setRouteName('')
+        setRouteDescription('')
+        setNewRouteSelectedName(null)
+        setTrackType('trail')
+        setUseOsmRoadSnap(false)
+        setUseOsmTrailSnap(false)
+        setSaveContext('new')
+        recordingTargetRef.current = 'new'
+        router.push('/dashboard/activity')
+        return
+      }
 
       void tryPersistRouteIconFromLocalAi({
         routeId: saved.routeId,
@@ -1433,6 +1931,13 @@ export default function RecordRoutePage() {
         description: routeDescription.trim() || undefined,
         difficulty: 'Intermediate',
       })
+      await linkSquadAttemptIfNeeded(saved.attemptId)
+      if (saved.attemptId) {
+        const goproClips = await tryGoProPostSave(saved.attemptId, exportedPoints)
+        if (goproClips.length > 0) {
+          toast.success('Vídeo GoPro', 'Clip vinculado a tu nueva ruta.')
+        }
+      }
 
       setIsSaving(false)
       setShowSaveModal(false)
@@ -1445,7 +1950,13 @@ export default function RecordRoutePage() {
       setUseOsmTrailSnap(false)
       setSaveContext('new')
       recordingTargetRef.current = 'new'
-      router.push('/dashboard/activity')
+      if (saved.attemptId) {
+        router.push(
+          `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(saved.attemptId)}&routeId=${encodeURIComponent(saved.routeId)}&from=record`
+        )
+      } else {
+        router.push('/dashboard/activity')
+      }
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : 'Error guardando'
@@ -1540,13 +2051,18 @@ export default function RecordRoutePage() {
     Boolean(selectedRouteForPreview) &&
     (recordingEntryFromDetail || Boolean(urlRecordRouteId))
   const recordingUiModalOpen =
-    routeSetupOpen || createRouteModalOpen || showSaveModal || entryChoiceModalOpen
+    routeSetupOpen ||
+    createRouteModalOpen ||
+    showSaveModal ||
+    entryChoiceModalOpen ||
+    squadLobbyOpen ||
+    goproPickerOpen
 
   return (
-    <MobileScreen className="gdh-immersive-page relative text-slate-100">
+    <MobileScreen className="gdh-immersive-page relative w-full text-slate-100">
       <DashboardPageShell
         contentMaxWidth="full"
-        contentClassName="!p-0 flex min-h-0 flex-1 flex-col"
+        contentClassName="!max-w-none !p-0 flex min-h-0 w-full flex-1 flex-col"
         header={
           <>
       <Suspense fallback={null}>
@@ -1563,10 +2079,15 @@ export default function RecordRoutePage() {
       )}
 
       <DashboardAppTopBar
+        contentMaxWidth="full"
         leading={
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={() =>
+              router.replace(
+                dashboardBackHref('/dashboard/routes/record', searchParams.toString())
+              )
+            }
             className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
             aria-label="Cerrar"
           >
@@ -1576,55 +2097,84 @@ export default function RecordRoutePage() {
         center={
           <DashboardAppTopBarHeading
             title="Grabar Bajada"
-            subtitle={
-              <span className="hidden sm:inline">GPS en primer plano (mejor en app nativa)</span>
-            }
+            titleVariant="compact"
+            subtitle={null}
           />
         }
         trailing={
-          <DashboardAppTopBarTrailingCluster className="max-w-[min(100%,12rem)] flex-wrap gap-2 sm:max-w-none">
-            {!isRecording && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleNuevaRutaLibre()
-                  }}
-                  className="flex max-w-[48%] flex-1 items-center justify-center gap-1 rounded-xl border border-gdh-sun/35 bg-gdh-sun/10 px-2 py-2 text-[11px] font-semibold text-gdh-sun transition hover:bg-gdh-sun/15 sm:max-w-none sm:flex-initial sm:gap-2 sm:px-4 sm:text-sm"
-                >
-                  <Navigation size={16} className="shrink-0 text-gdh-sun sm:h-[18px] sm:w-[18px]" aria-hidden />
-                  <span className="truncate sm:max-w-none">Ruta libre</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewRouteDraftName(routeName)
-                    setNewRouteDraftDescription(routeDescription)
-                    setCreateRouteModalOpen(true)
-                  }}
-                  className="flex max-w-[48%] flex-1 items-center justify-center gap-1 rounded-xl border border-gdh-brand/35 bg-gdh-brand/10 px-2 py-2 text-[11px] font-semibold text-white transition hover:bg-gdh-brand/15 sm:max-w-none sm:flex-initial sm:gap-2 sm:px-4 sm:text-sm"
-                >
-                  <PlusCircle size={16} className="shrink-0 text-gdh-brand-highlight sm:h-[18px] sm:w-[18px]" aria-hidden />
-                  <span className="truncate sm:max-w-none">
-                    <span className="sm:hidden">Nueva</span>
-                    <span className="hidden sm:inline">Nueva ruta</span>
-                  </span>
-                </button>
-              </>
-            )}
-            {isRecording && (
-              <div className="flex items-center gap-2">
-                <div className="h-3 w-3 animate-pulse rounded-full bg-red-500" />
-                <span className="text-sm text-red-400">{isPaused ? 'Pausado' : 'Grabando'}</span>
-              </div>
-            )}
+          <DashboardAppTopBarTrailingCluster className="max-w-[9.5rem] gap-1.5">
+            <GoProStatusChip
+              state={goPro.state}
+              device={goPro.device}
+              encoding={goPro.encoding}
+              clipCount={goPro.clipCount}
+              onClick={() => setGoproPickerOpen(true)}
+            />
           </DashboardAppTopBarTrailingCluster>
         }
-      />
+      >
+        {!isRecording ? (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {squadSession.isInSquad && squadSession.sessionCode ? (
+              <button
+                type="button"
+                onClick={() => setSquadLobbyOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/15 sm:text-xs"
+              >
+                <Users size={14} className="shrink-0" aria-hidden />
+                <span className="font-mono tracking-wider">{squadSession.sessionCode}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSquadLobbyOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/15 sm:text-xs"
+              >
+                <Users size={14} className="shrink-0" aria-hidden />
+                Squad
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                void handleNuevaRutaLibre()
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-gdh-sun/35 bg-gdh-sun/10 px-2.5 py-1.5 text-[11px] font-semibold text-gdh-sun transition hover:bg-gdh-sun/15 sm:text-xs"
+            >
+              <Navigation size={14} className="shrink-0" aria-hidden />
+              Ruta libre
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewRouteDraftName(routeName)
+                setNewRouteDraftDescription(routeDescription)
+                setCreateRouteModalOpen(true)
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-gdh-brand/35 bg-gdh-brand/10 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-gdh-brand/15 sm:text-xs"
+            >
+              <PlusCircle size={14} className="shrink-0 text-gdh-brand-highlight" aria-hidden />
+              Nueva
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {squadSession.isInSquad && squadSession.sessionCode ? (
+              <span className="rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 font-mono text-[11px] text-cyan-100">
+                {squadSession.sessionCode}
+              </span>
+            ) : null}
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden />
+              {isPaused ? 'Pausado' : 'Grabando'}
+            </span>
+          </div>
+        )}
+      </DashboardAppTopBar>
           </>
         }
       >
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 w-full flex-1 flex-col">
       <RecordRouteSelectionPanel
         isRecording={isRecording}
         showRoutePresetLoading={showRoutePresetLoading}
@@ -1671,14 +2221,8 @@ export default function RecordRoutePage() {
           gpsAccuracyM={currentAccuracy}
         />
 
-        <div
-          className={
-            mapMaximized
-              ? 'relative min-h-[55vh] w-full flex-1 sm:min-h-0'
-              : 'relative mx-auto mt-2 min-h-[240px] w-full max-w-4xl flex-[0.8] px-4 sm:mt-3'
-          }
-        >
-          <div className="absolute inset-0 overflow-hidden rounded-2xl border border-white/[0.06] shadow-inner shadow-black/20 sm:inset-0">
+        <div className="relative min-h-0 w-full flex-1">
+          <div className="absolute inset-0 overflow-hidden [&_.maplibregl-map]:rounded-none [&_.rounded-lg]:rounded-none">
             <RouteMapEditorDynamic
               fillViewport
               startPoint={null}
@@ -1704,6 +2248,7 @@ export default function RecordRoutePage() {
               zoom={18}
               flyToWhenReady={!isRecording ? mapBootstrapPos : null}
               flyToBump={mapFlyBump}
+              squadPeerMarkers={isRecording ? squadPeerMarkers : []}
             />
           </div>
 
@@ -1731,26 +2276,36 @@ export default function RecordRoutePage() {
                 <Crosshair size={20} aria-hidden strokeWidth={2} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setMapMaximized((m) => !m)}
-              aria-pressed={mapMaximized}
-              aria-label={
-                mapMaximized
-                  ? 'Reducir mapa'
-                  : 'Maximizar mapa para ver más detalle'
-              }
-              title={mapMaximized ? 'Reducir mapa' : 'Maximizar mapa'}
-              className="pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-gdh-card/95 text-gdh-brand-highlight shadow-lg hover:bg-white/10"
-            >
-              {mapMaximized ? (
-                <Minimize2 size={20} aria-hidden strokeWidth={2} />
-              ) : (
-                <Maximize2 size={20} aria-hidden strokeWidth={2} />
-              )}
-            </button>
           </div>
+
+          {!isRecording && selectedRouteId && !recordingUiModalOpen ? (
+            <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-[1110]">
+              <GpsWeakSignalHint accuracyM={mapBootstrapAccuracy} />
+            </div>
+          ) : null}
         </div>
+
+        {!isRecording && !recordingUiModalOpen ? (
+          <BackgroundRideHint className="mx-3 mb-2 max-h-[28vh] shrink-0 overflow-y-auto" />
+        ) : null}
+
+        <RecordingControlsBar
+          hidden={recordingUiModalOpen}
+          docked
+          isRecording={isRecording}
+          isPaused={isPaused}
+          armCountdown={armCountdown}
+          startingArm={startingArm}
+          selectedRouteId={selectedRouteId}
+          checkingPosition={checkingPosition}
+          distanceToStartM={distanceToStartM}
+          proximityStartM={ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M}
+          onStart={() => {
+            void handleStart()
+          }}
+          onPauseResume={handlePauseResume}
+          onStop={handleStop}
+        />
 
         {isRecording && user && (
           <RecordingStatsPanel
@@ -1763,35 +2318,9 @@ export default function RecordRoutePage() {
             mapAvatarUrl={mapAvatarUrl}
             isPaused={isPaused}
             awaitingStartGate={awaitingStartGate}
+            controlsDocked
           />
         )}
-
-        {!isRecording && selectedRouteId && !recordingUiModalOpen ? (
-          <div
-            className="fixed left-0 right-0 z-[12001] mx-auto max-w-md px-3"
-            style={{ bottom: 'calc(max(5.5rem, env(safe-area-inset-bottom)) + 4.5rem)' }}
-          >
-            <GpsWeakSignalHint accuracyM={mapBootstrapAccuracy} />
-          </div>
-        ) : null}
-
-        {/* Controles de grabación */}
-        <RecordingControlsBar
-          hidden={recordingUiModalOpen}
-          isRecording={isRecording}
-          isPaused={isPaused}
-          armCountdown={armCountdown}
-          startingArm={startingArm}
-          selectedRouteId={selectedRouteId}
-          checkingPosition={checkingPosition}
-          distanceToStartM={distanceToStartM}
-          proximityStartM={PROXIMITY_ARM_M}
-          onStart={() => {
-            void handleStart()
-          }}
-          onPauseResume={handlePauseResume}
-          onStop={handleStop}
-        />
 
       <EntryChoiceModal
         open={entryChoiceModalOpen}
@@ -1799,6 +2328,76 @@ export default function RecordRoutePage() {
         onNuevaRutaLibre={() => { setEntryChoiceModalOpen(false); void handleNuevaRutaLibre() }}
         onNewRoute={() => { setEntryChoiceModalOpen(false); setNewRouteDraftName(routeName); setNewRouteDraftDescription(routeDescription); setCreateRouteModalOpen(true) }}
         onSelectExisting={() => { setEntryChoiceModalOpen(false); setRouteSetupExistingOnly(true); setRouteSetupOpen(true) }}
+        onOpenSquad={() => { setEntryChoiceModalOpen(false); setSquadLobbyOpen(true) }}
+      />
+
+      <SquadLobbyModal
+        open={squadLobbyOpen}
+        onClose={() => setSquadLobbyOpen(false)}
+        overlayZIndex={DASHBOARD_BOTTOM_NAV_Z_INDEX + 20}
+        lobby={squadSession.lobby}
+        loading={squadSession.loading}
+        error={squadSession.error}
+        isInSquad={squadSession.isInSquad}
+        initialJoinCode={squadCodeFromUrl}
+        qrValue={squadSession.qrValue}
+        pendingSync={squadSession.pendingSync}
+        routeLabel={squadSession.offlineRouteName}
+        hostLabel={squadSession.offlineHostName}
+        departLabel={
+          squadSession.offlineDepartMs
+            ? new Date(squadSession.offlineDepartMs).toLocaleString()
+            : null
+        }
+        onCreate={async () => {
+          await squadSession.createSession()
+          toast.success('Squad creado', 'Muestra el QR. Sin señal queda en este teléfono y se publica al volver la red.')
+        }}
+        onJoin={async (code) => {
+          await squadSession.joinSession(code)
+          toast.success('Te uniste al squad', code)
+        }}
+        onScanPayload={async (raw) => {
+          const code = await squadSession.adoptScan(raw)
+          toast.success('Te uniste al squad', code ?? '')
+        }}
+        onLeave={() => {
+          squadSession.leaveSession()
+          setSquadLobbyOpen(false)
+        }}
+      />
+
+      <GoProPickerModal
+        open={goproPickerOpen}
+        overlayZIndex={DASHBOARD_BOTTOM_NAV_Z_INDEX + 20}
+        state={goPro.state}
+        devices={goPro.devices}
+        device={goPro.device}
+        error={goPro.error}
+        busy={goPro.busy}
+        mockEnabled={goPro.mockEnabled}
+        encoding={goPro.encoding}
+        onClose={() => setGoproPickerOpen(false)}
+        onScan={() => {
+          void goPro.scan()
+        }}
+        onConnect={(id) => {
+          void goPro.connect(id).then((ok) => {
+            if (!ok) return
+            toast.success('GoPro lista', 'El vídeo se sincronizará con el GPS.')
+            setGoproPickerOpen(false)
+          })
+        }}
+        onDisconnect={() => {
+          void goPro.disconnect()
+        }}
+        onEnableMock={() => {
+          void goPro.enableMock()
+        }}
+        onDisableMock={() => {
+          void goPro.disableMock()
+        }}
+        onContinueWithoutCamera={() => setGoproPickerOpen(false)}
       />
 
       <RouteSetupPanel

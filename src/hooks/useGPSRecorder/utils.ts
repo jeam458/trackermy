@@ -19,11 +19,7 @@ export function mergeClosingFix(base: MapPoint[], final: MapPoint | null): MapPo
   return [...base, { ...final, timestamp: t }]
 }
 
-export function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-}
+export { formatRideDuration, formatTime } from '@/lib/formatRideDuration'
 
 export function formatDistance(meters: number): string {
   if (meters >= 1000) {

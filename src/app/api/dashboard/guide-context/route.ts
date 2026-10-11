@@ -6,6 +6,7 @@ import { inferScreenKind } from '@/lib/guide-ai/guideInteractionCatalog'
 import { loadGuideCoachAttachments } from '@/lib/guide-ai/guideCoachAttachments'
 import { augmentGuideContextForScreen } from '@/lib/guide-ai/guideScreenContextAugments'
 import { resolveRiderDisplayNameForCoach } from '@/lib/guide-ai/riderCoachDisplayName'
+import { retrieveCoachRagEvidence } from '@/lib/guide-ai/coachRag/retrieveCoachRagEvidence'
 import type { GuideContext } from '@/lib/guide-ai/types'
 
 function parseGpsHint(raw: string | null): 'ok' | 'denied' | 'unavailable' | 'unknown' {
@@ -30,6 +31,7 @@ export async function GET(req: Request) {
   const lngRaw = sp.get('lng')
   const approxLat = latRaw != null && Number.isFinite(Number(latRaw)) ? Number(latRaw) : null
   const approxLng = lngRaw != null && Number.isFinite(Number(lngRaw)) ? Number(lngRaw) : null
+  const coachingLens = (sp.get('coachingLens') || '').trim() || null
   const supabase = await createClient()
   const {
     data: { user },
@@ -119,11 +121,17 @@ export async function GET(req: Request) {
     screenKind: inferScreenKind(pathname),
   }
   const extra = await augmentGuideContextForScreen(supabase, user.id, base)
+  const ragContext: GuideContext = { ...base, ...extra, riderCoachingSpectrum: coach.riderCoachingSpectrum }
+  const coachRagEvidence = await retrieveCoachRagEvidence(supabase, {
+    context: ragContext,
+    coachingLens,
+  })
   return NextResponse.json({
     ...base,
     ...extra,
     riderCoachingSpectrum: coach.riderCoachingSpectrum,
     coachKnowledgeNodes: coach.coachKnowledgeNodes,
     coachKnowledgeSource: coach.coachKnowledgeSource,
+    coachRagEvidence,
   })
 }

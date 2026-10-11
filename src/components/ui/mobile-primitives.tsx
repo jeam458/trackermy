@@ -7,7 +7,7 @@ import { DASHBOARD_APP_TOP_BAR_SURFACE_CLASS } from '@/app/dashboard/components/
 
 export const mobileStyles = {
   /** Ocupa el `main` del layout; el scroll vive en `DashboardPageShell`. */
-  screen: 'flex min-h-0 flex-1 flex-col bg-gdh-page text-slate-100',
+  screen: 'flex min-h-0 w-full flex-1 flex-col bg-gdh-page text-slate-100',
   stickyHeader: cn('z-40 w-full shrink-0', DASHBOARD_APP_TOP_BAR_SURFACE_CLASS),
   container: 'max-w-lg mx-auto px-3',
   /** @deprecated Usar `DashboardPageShell` para padding/scroll del cuerpo. */

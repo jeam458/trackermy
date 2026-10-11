@@ -8,16 +8,25 @@
  * Principio: partida/meta y “fuera de ruta” usan siempre el **fix GPS crudo**
  * (no el punto proyectado en mapa). Kalman/HMM en vivo solo mejoran visualización
  * y trazo guardado; no relajan las comprobaciones de integridad.
+ *
+ * Armado / cronómetro: el radio de incertidumbre del GPS se usa para NO bloquear
+ * al rider ni inventar tiempos (lookback acotado; cruce ≥ momento de armar).
  */
 
 /** Radio base partida/meta (cronómetro y detener). Se amplía con `accuracy` vía `effectiveGateRadiusM`. */
 export const ROUTE_ATTEMPT_START_END_RADIUS_M = 15
 
 /** Tope de radio efectivo partida/meta con GPS muy impreciso. */
-export const ROUTE_ATTEMPT_START_END_RADIUS_MAX_M = 32
+export const ROUTE_ATTEMPT_START_END_RADIUS_MAX_M = 40
 
-/** Máximo para pulsar «Iniciar ruta» / armar grabación (acercarse al partidor). */
-export const ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M = 45
+/**
+ * Máximo “nominal” para pulsar Iniciar / Play GoPro cerca del partidor.
+ * Se amplía con la precisión reportada (`effectiveArmMaxDistanceM`).
+ */
+export const ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M = 55
+
+/** Tope absoluto de zona de armado aunque el GPS reporte ±40 m. */
+export const ROUTE_ATTEMPT_ARM_MAX_DISTANCE_CEILING_M = 85
 
 /**
  * Distancia perpendicular máxima a la polilínea publicada (fix crudo).
@@ -36,3 +45,66 @@ export const ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH = 0.86
 
 /** Progreso mínimo (arco acumulado / longitud ruta) para permitir guardar el intento. */
 export const ROUTE_ATTEMPT_MIN_PATH_PROGRESS_TO_SAVE = 0.72
+
+/**
+ * Lookback máximo al estimar cruce de salida si el primer fix ya está dentro del radio.
+ * Evita regalar segundos (extrapolación agresiva) o castigar por ruido GPS.
+ */
+export const ROUTE_ATTEMPT_FAIR_START_LOOKBACK_MAX_SEC = 2.5
+
+/**
+ * Lookahead máximo al estimar cruce de meta (si el fix aún no llegó al radio o ya está dentro).
+ * Misma filosofía que la salida: precisión de milisegundos sin inventar tramos largos.
+ * También tope del cierre predictivo por vector (ETA = dist/v ≤ este valor).
+ */
+export const ROUTE_ATTEMPT_FAIR_FINISH_LOOKAHEAD_MAX_SEC = 2.5
+
+/** Velocidad mínima para cerrar por ETA predictivo (evita “arrastre” tras caída). */
+export const ROUTE_ATTEMPT_PREDICTIVE_FINISH_MIN_SPEED_MPS = 1.6
+
+/**
+ * Caída: el rider iba a ≥ este pico reciente y luego se queda casi parado
+ * varios fixes seguidos (fuera de la zona de meta).
+ */
+export const ROUTE_ATTEMPT_FALL_MIN_PEAK_SPEED_MPS = 4.0
+
+/** Umbral “casi parado” tras un pico (≈ 3.2 km/h). */
+export const ROUTE_ATTEMPT_FALL_MAX_SPEED_MPS = 0.9
+
+/** Fixes bajos consecutivos antes de declarar caída (~3 s a 1 Hz). */
+export const ROUTE_ATTEMPT_FALL_CONSECUTIVE_LOW_FIXES = 3
+
+/**
+ * Dentro de radio×factor no se declara caída: prioriza finish por vector/radio.
+ */
+export const ROUTE_ATTEMPT_FALL_NEAR_FINISH_RADIUS_FACTOR = 2.75
+
+/**
+ * Validación vectorial a lo largo de toda la polilínea (inicio → meta).
+ * Bins de arco: un fix dentro del corredor marca el tramo como visitado.
+ */
+export const ROUTE_ATTEMPT_COVERAGE_BIN_M = 30
+
+/** Δarco máximo entre fixes consecutivos sin contar salto ilegal (~atajo / teleport). */
+export const ROUTE_ATTEMPT_MAX_ARCLENGTH_JUMP_M = 100
+
+/** Fixes con salto ilegal seguidos antes de abortar como fuera de ruta. */
+export const ROUTE_ATTEMPT_ILLEGAL_JUMP_CONSECUTIVE_FIXES = 2
+
+/**
+ * Cobertura mínima de bins visitados para auto-meta e intento público.
+ * Evita ranking con solo un pico cerca del final.
+ */
+export const ROUTE_ATTEMPT_MIN_COVERAGE_FOR_FINISH = 0.8
+
+/** Misma cobertura mínima al guardar como intento válido (ranking). */
+export const ROUTE_ATTEMPT_MIN_COVERAGE_TO_SAVE = 0.8
+
+/**
+ * Si velocidad ≥ este umbral y la componente along respecto al tangente es ≤ 0
+ * de forma sostenida, cuenta como desviación de rumbo (suave).
+ */
+export const ROUTE_ATTEMPT_ALONG_MISALIGN_MIN_SPEED_MPS = 2.5
+
+/** Fixes seguidos mal alineados con el vector de pista antes de sumar off-route. */
+export const ROUTE_ATTEMPT_ALONG_MISALIGN_CONSECUTIVE_FIXES = 5

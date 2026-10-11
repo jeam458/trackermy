@@ -1,6 +1,7 @@
 'use client'
 
 import type { OrganizedRideRecommendations, RideSegmentCoachEntry } from '@/lib/rideSegmentCoach'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 function statusLabel(status: RideSegmentCoachEntry['status']) {
   switch (status) {
@@ -134,7 +135,5 @@ export function RideSegmentCoachSection({
 }
 
 function formatTime(sec: number) {
-  const m = Math.floor(sec / 60)
-  const s = Math.floor(sec % 60)
-  return `${m}:${String(s).padStart(2, '0')}`
+  return formatRideDuration(sec)
 }

@@ -417,7 +417,7 @@ export function AttemptReplayViewer({
           zoom={13}
         >
           <FitReplayBounds coords={lineLngLat} onReady={onReady} />
-          <MapRoute id="replay-track" coordinates={lineLngLat} color="#e37845" width={4} opacity={0.88} />
+          <MapRoute id="replay-track" coordinates={lineLngLat} color="#d98544" width={4} opacity={0.88} />
           <MapControls position="bottom-right" showZoom showCompass showLocate={false} showFullscreen />
           <MapMarker
             key={`rider-${avatarResolved ?? 'n'}-${initialLetter ?? 'x'}`}

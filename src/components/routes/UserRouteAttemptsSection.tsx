@@ -28,8 +28,11 @@ import {
 import { useReplay3dMetaPolling } from '@/hooks/useReplay3dMetaPolling'
 import { formatSpeedKmhFromStoredMps } from '@/lib/attemptSpeedDisplay'
 import { optimizeMediaBeforeUpload } from '@/lib/mediaUploadOptimizer'
+import { uploadVideoGalleryAssets } from '@/lib/uploadVideoGalleryAssets'
 import { toast } from '@/lib/toast'
 import { AttemptReelPreview } from '@/components/routes/AttemptReelPreview'
+import { VideoGalleryThumb } from '@/components/routes/VideoGalleryThumb'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 interface AttemptRow {
   id: string
@@ -57,14 +60,12 @@ interface MediaRow {
   attempt_id: string
   public_url: string
   kind: 'photo' | 'video'
+  poster_url?: string | null
+  preview_url?: string | null
 }
 
 function formatTime(seconds: number): string {
-  const s = Number(seconds)
-  const mins = Math.floor(s / 60)
-  const secs = Math.floor(s % 60)
-  const ms = Math.floor((s % 1) * 100)
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
+  return formatRideDuration(Number(seconds))
 }
 
 function formatSpeed(ms: number): string {
@@ -129,7 +130,7 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
     const ids = att.map((a) => a.id)
     const { data: med } = await supabase
       .from('route_attempt_media')
-      .select('id, attempt_id, public_url, kind')
+      .select('id, attempt_id, public_url, kind, poster_url, preview_url')
       .in('attempt_id', ids)
       .order('sort_order', { ascending: true })
 
@@ -190,12 +191,29 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
           data: { publicUrl },
         } = supabase.storage.from('attempt-media').getPublicUrl(path)
 
+        let posterUrl: string | null = null
+        let previewUrl: string | null = null
+        if (isVid) {
+          setUploadingLabel(`Portada ${i + 1}/${files.length}…`)
+          const assets = await uploadVideoGalleryAssets({
+            supabase,
+            userId,
+            attemptId,
+            videoSrc: uploadFile,
+            nameStem: safeFileName(uploadFile.name),
+          })
+          posterUrl = assets.posterUrl
+          previewUrl = assets.previewUrl
+        }
+
         const { error: insErr } = await supabase.from('route_attempt_media').insert({
           attempt_id: attemptId,
           user_id: userId,
           public_url: publicUrl,
           kind: isVid ? 'video' : 'photo',
           sort_order: i,
+          poster_url: posterUrl,
+          preview_url: previewUrl,
         })
         if (insErr) throw insErr
 
@@ -292,15 +310,6 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
             gallery.find((m) => m.kind === 'video' || routePreviewIsVideo(m.public_url))?.public_url ||
             null
 
-          const onVideoMeta = (e: React.SyntheticEvent<HTMLVideoElement>) => {
-            const d = e.currentTarget.duration
-            if (!Number.isFinite(d) || d <= 0) return
-            setVideoDurationByAttempt((prev) => ({
-              ...prev,
-              [a.id]: Math.max(prev[a.id] ?? 0, d),
-            }))
-          }
-
           return (
             <article
               key={a.id}
@@ -378,19 +387,23 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                     {a.video_url && !gallery.some((g) => g.public_url === a.video_url) && (
                       <div className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10">
                         {routePreviewIsVideo(a.video_url) ? (
-                          <video
-                            src={a.video_url}
-                            className="w-full h-full object-cover"
-                            controls
-                            playsInline
-                            preload="metadata"
-                            onLoadedMetadata={onVideoMeta}
+                          <VideoGalleryThumb
+                            videoUrl={a.video_url}
+                            showPlayBadge
+                            pointerEventsNone={false}
+                            className="absolute inset-0"
+                            onDurationSec={(d) =>
+                              setVideoDurationByAttempt((prev) => ({
+                                ...prev,
+                                [a.id]: Math.max(prev[a.id] ?? 0, d),
+                              }))
+                            }
                           />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={a.video_url} alt="" className="w-full h-full object-cover" />
                         )}
-                        <span className="absolute top-1 left-1 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
+                        <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
                           <Video size={10} /> Principal
                         </span>
                       </div>
@@ -401,19 +414,25 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                         className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10"
                       >
                         {m.kind === 'video' || routePreviewIsVideo(m.public_url) ? (
-                          <video
-                            src={m.public_url}
-                            className="w-full h-full object-cover"
-                            controls
-                            playsInline
-                            preload="metadata"
-                            onLoadedMetadata={onVideoMeta}
+                          <VideoGalleryThumb
+                            videoUrl={m.public_url}
+                            posterUrl={m.poster_url}
+                            previewUrl={m.preview_url}
+                            showPlayBadge
+                            pointerEventsNone={false}
+                            className="absolute inset-0"
+                            onDurationSec={(d) =>
+                              setVideoDurationByAttempt((prev) => ({
+                                ...prev,
+                                [a.id]: Math.max(prev[a.id] ?? 0, d),
+                              }))
+                            }
                           />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={m.public_url} alt="" className="w-full h-full object-cover" />
                         )}
-                        <span className="absolute top-1 left-1 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
+                        <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
                           {m.kind === 'video' ? <Video size={10} /> : <ImageIcon size={10} />}
                         </span>
                       </div>

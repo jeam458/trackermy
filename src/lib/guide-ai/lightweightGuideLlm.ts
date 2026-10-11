@@ -6,6 +6,7 @@ import {
 } from '@/lib/guide-ai/guideMcpClient'
 import { isGuideMcpToolName, type GuideToolRequest } from '@/lib/guide-ai/guideProtocol'
 import { defaultGuideModelChain } from '@/lib/guide-ai/guideModelDefaults'
+import { GUIDE_LLM_RUNTIME_ENABLED } from '@/lib/guide-ai/guideRuntimeConfig'
 import type { GuideCoachTurnMemoryPromptRow } from '@/lib/guide-ai/guideCoachTurnMemory'
 import { buildGuideNarrationFullPrompt } from '@/lib/guide-ai/guidePromptBuild'
 import {
@@ -117,6 +118,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 function canRunLocalLlm() {
+  if (!GUIDE_LLM_RUNTIME_ENABLED) return false
   if (typeof window === 'undefined') return false
   const nav = navigator as Navigator & { gpu?: unknown }
   return !!nav.gpu

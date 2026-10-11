@@ -12,6 +12,7 @@ import {
 import type { PetEmotion } from '@/components/pet/guardDhPetTypes'
 import type { PetAmbientRecipe, PetEnterRecipe } from '@/lib/pet/petEmotionAnimationRecipe'
 import type { PetEmotionRegistryEntry } from '@/lib/pet/petEmotionRegistry.types'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 type PetEmotionRecipeContextValue = {
   /** Definiciones por slug (pueden extender o anular animaciones embebidas). */
@@ -25,10 +26,16 @@ const PetEmotionRecipeContext = createContext<PetEmotionRecipeContextValue | nul
 
 export function PetEmotionRecipeProvider({ children }: { children: ReactNode }) {
   const [bySlug, setBySlug] = useState<Map<string, PetEmotionRegistryEntry>>(() => new Map())
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(PET_FEATURE_ENABLED)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
+    if (!PET_FEATURE_ENABLED) {
+      setBySlug(new Map())
+      setLoading(false)
+      setError(null)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -52,6 +59,7 @@ export function PetEmotionRecipeProvider({ children }: { children: ReactNode }) 
   }, [])
 
   useEffect(() => {
+    if (!PET_FEATURE_ENABLED) return
     void refresh()
   }, [refresh])
 

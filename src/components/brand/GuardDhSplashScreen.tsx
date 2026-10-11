@@ -1,11 +1,11 @@
-'use client'
+﻿'use client'
 
 import Image from 'next/image'
 import { BRAND_MARK_IMAGE_SRC } from '@/components/ui/BrandLogoLoader'
 
 /**
- * Pantalla de bienvenida marca PATT (splash).
- * Asset oficial: `patt-logo.png`.
+ * Pantalla de bienvenida marca BLU3 (splash).
+ * Asset oficial: `BLU3-logo.png`.
  */
 export function GuardDhSplashScreen({ tagline }: { tagline?: string }) {
   return (
@@ -18,17 +18,15 @@ export function GuardDhSplashScreen({ tagline }: { tagline?: string }) {
         }}
       />
       <div className="relative z-10 flex max-w-md flex-col items-center gap-6">
-        <div className="relative w-[min(100%,18rem)] shrink-0 rounded-[1.75rem] border border-white/12 bg-gdh-canvas p-4 shadow-[0_0_48px_rgba(227,120,69,0.22),0_20px_50px_rgba(0,0,0,0.55)] ring-1 ring-white/10">
-          <div className="relative aspect-[5/4] w-full overflow-hidden rounded-xl">
-            <Image
-              src={BRAND_MARK_IMAGE_SRC}
-              alt="PATT"
-              fill
-              className="object-contain p-1"
-              priority
-              sizes="(max-width: 480px) 280px, 320px"
-            />
-          </div>
+        <div className="relative w-[min(72vw,15rem)] shrink-0" style={{ aspectRatio: '973 / 1069' }}>
+          <Image
+            src={BRAND_MARK_IMAGE_SRC}
+            alt="BLU3"
+            fill
+            className="object-contain drop-shadow-[0_12px_40px_rgba(80,125,160,0.4)]"
+            priority
+            sizes="(max-width: 480px) 260px, 240px"
+          />
         </div>
         {tagline ? (
           <p className="max-w-sm text-[11px] font-medium uppercase tracking-[0.22em] text-slate-400">{tagline}</p>

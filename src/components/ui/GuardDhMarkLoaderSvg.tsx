@@ -3,15 +3,13 @@
 import { useEffect, useId, useRef } from 'react'
 import { animate } from 'animejs'
 import type { JSAnimation } from 'animejs'
-
-import {
-  MOUNTAIN_STROKE_PATH,
-  pointyTopHexagonPoints,
-  wavyRingClosedPath,
-} from '@/lib/brand/guardDhMarkLoaderGeometry'
 import { cn } from '@/lib/utils'
 
-const RING_LOBES = 5
+/** Misma marca que splash/login — bump con BrandLogoLoader. */
+const BLU3_MARK_SRC = '/brand/blu3-logo.png?v=12'
+
+/** Proporción natural del crest BLU3 (sin letterboxing). */
+const LOGO_ASPECT = '973 / 1069'
 
 type Props = {
   compact?: boolean
@@ -19,27 +17,13 @@ type Props = {
 }
 
 /**
- * Marca PATT como SVG + animejs: tres anillos ondulados (brand / trail / sol),
- * hexágono, montaña y sol — sin imagen.
+ * Loader BLU3: el logo ocupa todo el marco (sin franjas); anillo degradado fuera.
  */
 export function GuardDhMarkLoaderSvg({ compact = false, className }: Props) {
-  const glowId = `gdh-loader-glow-${useId().replace(/:/g, '')}`
-  const vb = compact ? 46 : 56
-  const sunRef = useRef<SVGCircleElement>(null)
-  const emblemRef = useRef<SVGGElement>(null)
-  const ringSunRef = useRef<SVGGElement>(null)
-  const ringTrailRef = useRef<SVGGElement>(null)
-  const ringTealRef = useRef<SVGGElement>(null)
-  const pathTealRef = useRef<SVGPathElement>(null)
-
-  const rSun = compact ? 38 : 46
-  const rTrail = compact ? 30.5 : 37
-  const rTeal = compact ? 23.5 : 29
-  const hexR = compact ? 14.5 : 17.5
-
-  const pathSun = wavyRingClosedPath(rSun, compact ? 2.2 : 2.8, RING_LOBES, 0.35)
-  const pathTrail = wavyRingClosedPath(rTrail, compact ? 1.9 : 2.4, RING_LOBES, 1.2)
-  const pathTeal = wavyRingClosedPath(rTeal, compact ? 1.6 : 2.0, RING_LOBES, 2.45)
+  const glowId = `blu3-loader-glow-${useId().replace(/:/g, '')}`
+  const gradId = `blu3-loader-ring-${useId().replace(/:/g, '')}`
+  const emblemRef = useRef<HTMLDivElement>(null)
+  const ringRef = useRef<SVGGElement>(null)
 
   useEffect(() => {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -47,29 +31,9 @@ export function GuardDhMarkLoaderSvg({ compact = false, className }: Props) {
 
     const animations: JSAnimation[] = []
 
-    if (ringSunRef.current) {
+    if (ringRef.current) {
       animations.push(
-        animate(ringSunRef.current, {
-          rotate: [0, 360],
-          duration: 11200,
-          ease: 'linear',
-          loop: true,
-        }),
-      )
-    }
-    if (ringTrailRef.current) {
-      animations.push(
-        animate(ringTrailRef.current, {
-          rotate: [0, -360],
-          duration: 7400,
-          ease: 'linear',
-          loop: true,
-        }),
-      )
-    }
-    if (ringTealRef.current) {
-      animations.push(
-        animate(ringTealRef.current, {
+        animate(ringRef.current, {
           rotate: [0, 360],
           duration: 4800,
           ease: 'linear',
@@ -77,42 +41,11 @@ export function GuardDhMarkLoaderSvg({ compact = false, className }: Props) {
         }),
       )
     }
-
-    const tealPath = pathTealRef.current
-    if (tealPath) {
-      const len = tealPath.getTotalLength()
-      if (Number.isFinite(len) && len > 2) {
-        tealPath.style.strokeDasharray = String(len * 0.42)
-        tealPath.style.strokeDashoffset = String(len * 0.2)
-        animations.push(
-          animate(tealPath, {
-            strokeDashoffset: [len * 0.2, len * -0.35],
-            duration: 3200,
-            ease: 'inOutSine',
-            loop: true,
-            alternate: true,
-          }),
-        )
-      }
-    }
-
     if (emblemRef.current) {
       animations.push(
         animate(emblemRef.current, {
-          scale: [0.98, 1.03, 0.98],
-          opacity: [0.88, 1, 0.88],
+          scale: [0.99, 1.02, 0.99],
           duration: 2600,
-          ease: 'inOutSine',
-          loop: true,
-        }),
-      )
-    }
-
-    if (sunRef.current) {
-      animations.push(
-        animate(sunRef.current, {
-          opacity: [0.55, 1, 0.55],
-          duration: 2000,
           ease: 'inOutSine',
           loop: true,
         }),
@@ -121,91 +54,72 @@ export function GuardDhMarkLoaderSvg({ compact = false, className }: Props) {
 
     return () => {
       animations.forEach((a) => a.revert())
-      if (tealPath) {
-        tealPath.style.strokeDasharray = ''
-        tealPath.style.strokeDashoffset = ''
-      }
     }
   }, [compact])
 
-  const dim = compact ? 152 : 188
+  const w = compact ? 120 : 156
+  const h = Math.round(w * (1069 / 973))
 
   return (
-    <svg
-      className={cn('shrink-0 text-[var(--gdh-brand-highlight)]', className)}
-      width={dim}
-      height={dim}
-      viewBox={`-${vb} -${vb} ${vb * 2} ${vb * 2}`}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
+    <div
+      className={cn('relative shrink-0', className)}
+      style={{ width: w, height: h }}
       aria-hidden
     >
-      <defs>
-        <radialGradient id={glowId} cx="50%" cy="42%" r="65%">
-          <stop offset="0%" stopColor="var(--gdh-brand-highlight)" stopOpacity={0.32} />
-          <stop offset="55%" stopColor="var(--gdh-trail)" stopOpacity={0.12} />
-          <stop offset="100%" stopColor="transparent" stopOpacity={0} />
-        </radialGradient>
-      </defs>
-      <circle cx="0" cy="0" r={vb - 2} fill={`url(#${glowId})`} />
+      {/* Anillo exterior (no reduce el logo) */}
+      <svg
+        className="pointer-events-none absolute"
+        style={{
+          inset: '-12%',
+          width: '124%',
+          height: '124%',
+          left: '-12%',
+          top: '-12%',
+        }}
+        viewBox="-50 -50 100 100"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <radialGradient id={glowId} cx="50%" cy="45%" r="65%">
+            <stop offset="0%" stopColor="#507da0" stopOpacity={0.22} />
+            <stop offset="55%" stopColor="#d98544" stopOpacity={0.14} />
+            <stop offset="100%" stopColor="transparent" stopOpacity={0} />
+          </radialGradient>
+          <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#507da0" />
+            <stop offset="100%" stopColor="#d98544" />
+          </linearGradient>
+        </defs>
+        <circle cx="0" cy="0" r="48" fill={`url(#${glowId})`} />
+        <g ref={ringRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+          <circle
+            cx="0"
+            cy="0"
+            r="46"
+            stroke={`url(#${gradId})`}
+            strokeWidth="2.4"
+            strokeDasharray="36 18"
+            strokeLinecap="round"
+            opacity={0.95}
+          />
+        </g>
+      </svg>
 
-      <g ref={ringSunRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-        <path
-          d={pathSun}
-          stroke="var(--gdh-sun)"
-          strokeWidth={compact ? 1.35 : 1.55}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          opacity={0.92}
+      <div
+        ref={emblemRef}
+        className="absolute inset-0"
+        style={{ transformOrigin: 'center center', aspectRatio: LOGO_ASPECT }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={BLU3_MARK_SRC}
+          alt=""
+          className="h-full w-full object-contain drop-shadow-[0_8px_28px_rgba(80,125,160,0.4)]"
+          draggable={false}
         />
-      </g>
-      <g ref={ringTrailRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-        <path
-          d={pathTrail}
-          stroke="var(--gdh-trail)"
-          strokeWidth={compact ? 1.25 : 1.45}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          opacity={0.88}
-        />
-      </g>
-      <g ref={ringTealRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-        <path
-          ref={pathTealRef}
-          d={pathTeal}
-          stroke="var(--gdh-brand-highlight)"
-          strokeWidth={compact ? 1.65 : 1.9}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-      </g>
-
-      <g ref={emblemRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-        <polygon
-          points={pointyTopHexagonPoints(hexR)}
-          stroke="color-mix(in srgb, var(--gdh-brand-highlight) 55%, transparent)"
-          strokeWidth="1.15"
-          fill="color-mix(in srgb, var(--gdh-brand) 12%, transparent)"
-        />
-        <path
-          d={MOUNTAIN_STROKE_PATH}
-          stroke="rgba(241, 245, 249, 0.88)"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-        />
-        <circle
-          ref={sunRef}
-          cx="0"
-          cy={compact ? 9.5 : 11}
-          r={compact ? 2.85 : 3.35}
-          fill="var(--gdh-sun)"
-          stroke="rgba(251, 191, 36, 0.35)"
-          strokeWidth="0.5"
-        />
-      </g>
-    </svg>
+      </div>
+    </div>
   )
 }
 
@@ -214,42 +128,65 @@ type MiniProps = {
   className?: string
 }
 
-/** Spinner compacto: anillo ondulado (color marca) animado con animejs. */
+/** Spinner compacto: logo a full bleed + arco degradado fino al borde. */
 export function GuardDhMarkSpinnerMini({ size = 22, className }: MiniProps) {
-  const gRef = useRef<SVGGElement>(null)
+  const ringRef = useRef<SVGGElement>(null)
+  const gradId = `blu3-spin-${useId().replace(/:/g, '')}`
 
-   useEffect(() => {
-     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-     if (reduce || !gRef.current) return
-     const a = animate(gRef.current, {
-       rotate: [0, 360],
-       duration: 900,
-       ease: 'linear',
-       loop: true,
-     })
-     return () => { a.revert() }
-   }, [])
-
-  const path = wavyRingClosedPath(9.5, 1.1, 4, 0.8, 48)
+  useEffect(() => {
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduce || !ringRef.current) return
+    const a = animate(ringRef.current, {
+      rotate: [0, 360],
+      duration: 1100,
+      ease: 'linear',
+      loop: true,
+    })
+    return () => {
+      a.revert()
+    }
+  }, [])
 
   return (
     <span
-      className={cn('inline-flex shrink-0 items-center justify-center', className)}
+      className={cn('relative inline-flex shrink-0 items-center justify-center overflow-visible', className)}
       style={{ width: size, height: size }}
       aria-hidden
     >
-      <svg width={size} height={size} viewBox="-12 -12 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <g ref={gRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
-          <path
-            d={path}
-            stroke="var(--gdh-brand-highlight)"
-            strokeWidth="2"
+      <svg
+        className="absolute inset-0"
+        width={size}
+        height={size}
+        viewBox="-12 -12 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#507da0" />
+            <stop offset="100%" stopColor="#d98544" />
+          </linearGradient>
+        </defs>
+        <g ref={ringRef} style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+          <circle
+            cx="0"
+            cy="0"
+            r="11"
+            stroke={`url(#${gradId})`}
+            strokeWidth="1.8"
+            strokeDasharray="14 8"
             strokeLinecap="round"
-            strokeLinejoin="round"
             opacity={0.95}
           />
         </g>
       </svg>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={BLU3_MARK_SRC}
+        alt=""
+        className="relative z-[1] h-[92%] w-[92%] object-contain"
+        draggable={false}
+      />
     </span>
   )
 }

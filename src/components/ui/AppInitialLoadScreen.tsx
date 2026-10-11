@@ -11,7 +11,7 @@ type AppInitialLoadScreenProps = {
 }
 
 /**
- * Pantalla de carga inicial PATT a pantalla completa (bootstrap, rutas, hidratación).
+ * Pantalla de carga inicial BLU3 a pantalla completa (bootstrap, rutas, hidratación).
  */
 export function AppInitialLoadScreen({
   label = 'Cargando…',

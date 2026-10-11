@@ -1,7 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { createClient } from '@/core/infrastructure/supabase/client'
@@ -22,7 +22,7 @@ import {
   X,
   Menu,
 } from 'lucide-react'
-import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import {
   DashboardAppTopBar,
@@ -34,7 +34,7 @@ import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShel
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { cn } from '@/lib/utils'
-import { getAuthUserOrNull } from '@/lib/authSession'
+import { getAuthUserOrNull, readCachedAuthUser } from '@/lib/authSession'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { fetchSampledPreviewPointsByRouteIds, thumbnailTrackPoints } from '@/lib/routeListPreviewTrack'
@@ -55,19 +55,37 @@ const SelectedRoutePreviewMap = dynamic(
   }
 )
 
+type RoutesListCache = { userId: string; routes: Route[] }
+
+/** Sobrevive al desmontar la pantalla para que Volver no muestre el loader. */
+let routesListCache: RoutesListCache | null = null
+
+const ROUTES_FETCH_TIMEOUT_MS = 8_000
+
+function rememberRoutes(userId: string, next: Route[]) {
+  routesListCache = { userId, routes: next }
+}
+
 function DifficultyBadge({ difficulty }: { difficulty: string }) {
-  const config: Record<string, { color: string; label: string; icon: string }> = {
-    Beginner: { color: 'bg-green-500/20 text-green-400 border-green-500/30', label: 'Principiante', icon: '🟢' },
-    Intermediate: { color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', label: 'Intermedio', icon: '🔵' },
-    Expert: { color: 'bg-red-500/20 text-red-400 border-red-500/30', label: 'Experto', icon: '🔴' },
+  const config: Record<string, { color: string; label: string }> = {
+    Beginner: {
+      color: 'border-gdh-brand/35 bg-gdh-brand/15 text-gdh-brand-highlight',
+      label: 'Principiante',
+    },
+    Intermediate: {
+      color: 'border-gdh-brand/40 bg-gdh-brand/20 text-[#9eb8cc]',
+      label: 'Intermedio',
+    },
+    Expert: {
+      color: 'border-gdh-brand-highlight/45 bg-gdh-brand-highlight/15 text-gdh-brand-highlight',
+      label: 'Experto',
+    },
   }
 
-  const { color, label, icon } = config[difficulty] || config.Beginner
+  const { color, label } = config[difficulty] || config.Beginner
 
   return (
-    <span className={`px-2 py-1 rounded-full text-xs font-medium border ${color}`}>
-      {icon} {label}
-    </span>
+    <span className={`rounded-full border px-2 py-1 text-xs font-medium ${color}`}>{label}</span>
   )
 }
 
@@ -89,14 +107,14 @@ function RouteCard({
   const [showMenu, setShowMenu] = useState(false)
 
   return (
-    <div className="gdh-immersive-card rounded-xl overflow-hidden transition-colors">
+    <div className="overflow-hidden rounded-[1.5rem] border border-gdh-brand/25 bg-gdh-card shadow-lg">
       {/* Header con vista previa (imagen / GIF / clip) o placeholder */}
-      <div className="h-32 bg-gradient-to-br from-amber-500/20 to-slate-800 relative overflow-hidden">
+      <div className="relative h-32 overflow-hidden bg-gradient-to-br from-gdh-brand/25 via-gdh-card to-gdh-brand-highlight/20">
         {route.previewMediaUrl ? (
           routePreviewIsVideo(route.previewMediaUrl) ? (
             <video
               src={route.previewMediaUrl}
-              className="absolute inset-0 w-full h-full object-cover"
+              className="absolute inset-0 h-full w-full object-cover"
               muted
               loop
               playsInline
@@ -108,7 +126,7 @@ function RouteCard({
             <img
               src={route.previewMediaUrl}
               alt=""
-              className="absolute inset-0 w-full h-full object-cover"
+              className="absolute inset-0 h-full w-full object-cover"
             />
           )
         ) : (
@@ -116,16 +134,16 @@ function RouteCard({
             <RouteTraceThumbnail trackPoints={thumbnailTrackPoints(route)} />
           </div>
         )}
-        
+
         {/* Badge de visibilidad */}
         <div className="absolute top-3 right-3">
           {route.isPublic ? (
-            <span className="px-2 py-1 bg-green-500/20 text-green-400 rounded-full text-xs flex items-center gap-1">
+            <span className="flex items-center gap-1 rounded-full border border-gdh-brand/40 bg-gdh-brand/25 px-2 py-1 text-xs text-gdh-brand-highlight">
               <Eye size={12} />
               Pública
             </span>
           ) : (
-            <span className="px-2 py-1 bg-slate-700 text-gray-400 rounded-full text-xs flex items-center gap-1">
+            <span className="flex items-center gap-1 rounded-full bg-slate-800/90 px-2 py-1 text-xs text-slate-400">
               <EyeOff size={12} />
               Privada
             </span>
@@ -192,29 +210,29 @@ function RouteCard({
         </div>
 
         {/* Estadísticas */}
-        <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800">
+        <div className="grid grid-cols-3 gap-2 border-t border-white/10 pt-3">
           <div className="text-center">
-            <div className="flex items-center justify-center gap-1 text-amber-400 mb-1">
+            <div className="mb-1 flex items-center justify-center gap-1 text-gdh-brand-highlight">
               <TrendingUp size={14} />
             </div>
             <p className="text-sm font-bold text-white">{route.distanceKm.toFixed(2)}</p>
-            <p className="text-xs text-gray-400">km</p>
+            <p className="text-xs text-slate-400">km</p>
           </div>
-          <div className="text-center border-l border-slate-800">
-            <div className="flex items-center justify-center gap-1 text-green-400 mb-1">
+          <div className="border-l border-white/10 text-center">
+            <div className="mb-1 flex items-center justify-center gap-1 text-gdh-brand">
               <Mountain size={14} />
             </div>
             <p className="text-sm font-bold text-white">
               {route.elevationGainM ? `+${route.elevationGainM.toFixed(0)}` : '-'}
             </p>
-            <p className="text-xs text-gray-400">m ↑</p>
+            <p className="text-xs text-slate-400">m ↑</p>
           </div>
-          <div className="text-center border-l border-slate-800">
-            <div className="flex items-center justify-center gap-1 text-blue-400 mb-1">
+          <div className="border-l border-white/10 text-center">
+            <div className="mb-1 flex items-center justify-center gap-1 text-[#8eb0c8]">
               <Clock size={14} />
             </div>
             <p className="text-sm font-bold text-white">-</p>
-            <p className="text-xs text-gray-400">record</p>
+            <p className="text-xs text-slate-400">record</p>
           </div>
         </div>
 
@@ -223,26 +241,26 @@ function RouteCard({
           onClick={() => void onMapPreview(route)}
           disabled={mapPreviewLoading}
           aria-expanded={mapPreviewOpen}
-          className={`w-full py-2 text-center text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2 ${
+          className={`flex w-full items-center justify-center gap-2 rounded-lg py-2 text-center text-sm font-medium transition-colors ${
             mapPreviewOpen
-              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-              : 'bg-slate-800 hover:bg-slate-700 text-slate-100'
-          } ${mapPreviewLoading ? 'opacity-60 pointer-events-none' : ''}`}
+              ? 'border border-gdh-brand-highlight/40 bg-gdh-brand-highlight/15 text-gdh-brand-highlight'
+              : 'bg-white/5 text-slate-100 hover:bg-white/10'
+          } ${mapPreviewLoading ? 'pointer-events-none opacity-60' : ''}`}
         >
           <Map size={16} />
           {mapPreviewLoading
             ? 'Abriendo mapa…'
             : mapPreviewOpen
-            ? 'Vista previa activa'
-            : thumbnailTrackPoints(route).length >= 2
-              ? 'Vista previa en mapa'
-              : 'Cargar vista previa'}
+              ? 'Vista previa activa'
+              : thumbnailTrackPoints(route).length >= 2
+                ? 'Vista previa en mapa'
+                : 'Cargar vista previa'}
         </button>
 
         {/* Ver ruta en mapa */}
         <Link
           href={routeViewUrl(route.id, 'routes')}
-          className="block w-full py-2 bg-slate-800 hover:bg-slate-700 text-center text-sm font-medium rounded-lg transition-colors"
+          className="gdh-immersive-cta block w-full rounded-lg py-2.5 text-center text-sm font-semibold transition hover:brightness-110"
         >
           Ver detalles
         </Link>
@@ -251,16 +269,28 @@ function RouteCard({
   )
 }
 
+function initialRoutesUserId(): string | null {
+  return readCachedAuthUser()?.id ?? null
+}
+
 export default function RoutesPage() {
   const { openSidebar } = useDashboardSidebar()
-  const [user, setUser] = useState<{ id: string } | null>(null)
-  const [routes, setRoutes] = useState<Route[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [user, setUser] = useState<{ id: string } | null>(() => {
+    const id = initialRoutesUserId()
+    return id ? { id } : null
+  })
+  const [routes, setRoutes] = useState<Route[]>(() => {
+    const id = initialRoutesUserId()
+    return id && routesListCache?.userId === id ? routesListCache.routes : []
+  })
+  const [isLoading, setIsLoading] = useState(() => {
+    const id = initialRoutesUserId()
+    return !(id && routesListCache?.userId === id)
+  })
   const [error, setError] = useState<string | null>(null)
   const [mapPreviewRoute, setMapPreviewRoute] = useState<Route | null>(null)
   const [mapPreviewPortalReady, setMapPreviewPortalReady] = useState(false)
   const [mapPreviewLoadingRouteId, setMapPreviewLoadingRouteId] = useState<string | null>(null)
-  const hasLoadedRoutesRef = useRef(false)
 
   useDashboardPageContentReady(!isLoading && !!user)
 
@@ -303,28 +333,45 @@ export default function RoutesPage() {
 
   // Cargar usuario (sesión local primero → menos espera que getUser solo)
   useEffect(() => {
+    let cancelled = false
     void (async () => {
       const supaUser = await getAuthUserOrNull()
+      if (cancelled) return
       if (supaUser) setUser({ id: supaUser.id })
+      else setIsLoading(false)
     })()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  // Cargar rutas
+  // Cargar rutas. Si ya las vimos en esta sesión, se pintan al instante y se refrescan detrás.
   useEffect(() => {
     if (!user) return
-    if (hasLoadedRoutesRef.current) return
-    hasLoadedRoutesRef.current = true
+    let cancelled = false
+    const hadCache = routesListCache?.userId === user.id
+    if (hadCache && routesListCache) {
+      setRoutes(routesListCache.routes)
+      setIsLoading(false)
+    }
 
     const loadRoutes = async () => {
+      if (!hadCache) setIsLoading(true)
+      const timeout = new Promise<never>((_, reject) => {
+        window.setTimeout(() => reject(new Error('Tiempo de espera al cargar rutas')), ROUTES_FETCH_TIMEOUT_MS)
+      })
       try {
-        setIsLoading(true)
-        const { data, error } = await supabase
-          .from('routes')
-          .select(
-            'id, name, description, difficulty, track_type, distance_km, elevation_gain_m, elevation_loss_m, start_lat, start_lng, end_lat, end_lng, created_by, created_at, updated_at, is_public, status, preview_media_url, icon_symbol_key'
-          )
-          .eq('created_by', user.id)
-          .order('created_at', { ascending: false })
+        const { data, error } = await Promise.race([
+          supabase
+            .from('routes')
+            .select(
+              'id, name, description, difficulty, track_type, distance_km, elevation_gain_m, elevation_loss_m, start_lat, start_lng, end_lat, end_lng, created_by, created_at, updated_at, is_public, status, preview_media_url, icon_symbol_key'
+            )
+            .eq('created_by', user.id)
+            .order('created_at', { ascending: false }),
+          timeout,
+        ])
+        if (cancelled) return
         if (error) throw error
         const lightRoutes: Route[] = (data || []).map((r) => ({
           id: String(r.id),
@@ -352,6 +399,7 @@ export default function RoutesPage() {
         let mergedRoutes = lightRoutes
         try {
           const previewMap = await fetchSampledPreviewPointsByRouteIds(supabase, lightRoutes.map((x) => x.id))
+          if (cancelled) return
           mergedRoutes = lightRoutes.map((route) => ({
             ...route,
             trackPoints: previewMap.get(route.id) ?? [],
@@ -359,17 +407,22 @@ export default function RoutesPage() {
         } catch (prevErr) {
           console.error('Vista previa listado (muestreada):', prevErr)
         }
+        rememberRoutes(user.id, mergedRoutes)
         setRoutes(mergedRoutes)
         setError(null)
       } catch (err) {
+        if (cancelled || hadCache) return
         setError(err instanceof Error ? err.message : 'Error cargando rutas')
       } finally {
-        setIsLoading(false)
+        if (!cancelled) setIsLoading(false)
       }
     }
 
-    loadRoutes()
-  }, [user])
+    void loadRoutes()
+    return () => {
+      cancelled = true
+    }
+  }, [user, supabase])
 
   // Eliminar ruta
   const handleDelete = async (routeId: string) => {
@@ -377,7 +430,11 @@ export default function RoutesPage() {
 
     try {
       await repository.deleteRoute(routeId)
-      setRoutes((prev) => prev.filter((r) => r.id !== routeId))
+      setRoutes((prev) => {
+        const next = prev.filter((r) => r.id !== routeId)
+        if (user) rememberRoutes(user.id, next)
+        return next
+      })
       setMapPreviewRoute((prev) => (prev?.id === routeId ? null : prev))
     } catch (err) {
       alert('Error eliminando la ruta')
@@ -388,9 +445,11 @@ export default function RoutesPage() {
   const handleToggleVisibility = async (routeId: string, isPublic: boolean) => {
     try {
       await repository.updateRoute(routeId, { isPublic })
-      setRoutes((prev) =>
-        prev.map((r) => (r.id === routeId ? { ...r, isPublic } : r))
-      )
+      setRoutes((prev) => {
+        const next = prev.map((r) => (r.id === routeId ? { ...r, isPublic } : r))
+        if (user) rememberRoutes(user.id, next)
+        return next
+      })
     } catch (err) {
       alert('Error actualizando la ruta')
     }
@@ -421,7 +480,7 @@ export default function RoutesPage() {
           <DashboardAppTopBarTrailingCluster className="gap-1.5">
             <Link
               href="/dashboard/routes/create"
-              className="inline-flex max-w-[10.5rem] items-center gap-1.5 truncate rounded-xl border border-gdh-brand/30 bg-gdh-brand/15 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-gdh-brand/25 sm:max-w-none sm:gap-2"
+              className="gdh-immersive-cta inline-flex max-w-[10.5rem] items-center gap-1.5 truncate rounded-xl px-3 py-2 text-sm font-semibold transition hover:brightness-110 sm:max-w-none sm:gap-2"
             >
               <Plus size={18} aria-hidden className="shrink-0" />
               <span className="truncate">Crear Ruta</span>
@@ -432,9 +491,7 @@ export default function RoutesPage() {
       }
     >
       {!user || isLoading ? (
-        <div className="flex min-h-[min(55vh,400px)] items-center justify-center py-16">
-          <BrandLogoLoader label="Cargando rutas..." compact showRing />
-        </div>
+        <PageLoadingShimmer label="Cargando rutas…" />
       ) : (
       <main>
         {error ? (
@@ -480,7 +537,7 @@ export default function RoutesPage() {
               mapPreviewRoute.trackPoints.length >= 2 &&
               createPortal(
                 <div
-                  className="fixed inset-0 z-[2147483645] flex items-center justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-6"
+                  className="fixed inset-0 z-[2147483645] flex items-start justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-6"
                   role="presentation"
                   onClick={() => setMapPreviewRoute(null)}
                 >

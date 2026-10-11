@@ -1,5 +1,7 @@
 'use client'
 
+import { useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { GuardDhPet } from '@/components/pet/GuardDhPet'
@@ -12,8 +14,17 @@ import {
 } from '@/app/dashboard/components/DashboardAppTopBar'
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { cn } from '@/lib/utils'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 export default function PetGalleryPage() {
+  const router = useRouter()
+
+  useEffect(() => {
+    if (!PET_FEATURE_ENABLED) router.replace('/dashboard')
+  }, [router])
+
+  if (!PET_FEATURE_ENABLED) return null
+
   return (
     <DashboardScreen
       className="bg-gdh-canvas-2"

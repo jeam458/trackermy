@@ -35,6 +35,7 @@ import {
   mapReactionMoodToToastType,
 } from '@/lib/guide-ai/guideDashboardReactiveTurn'
 import { generateGuideReactionWithLightLlm, warmupGuideLlmEngine } from '@/lib/guide-ai/lightweightGuideLlm'
+import { isGuideCoachRuntimeAllowed } from '@/lib/guide-ai/guideRuntimeConfig'
 import { buildGuideInteractionSessionHint } from '@/lib/guide-ai/guideSessionHint'
 import {
   appendGuideCoachTurnMemory,
@@ -250,10 +251,11 @@ export function DashboardRiderCore() {
   }, [guideLlmThinking])
 
   useEffect(() => {
+    if (!isGuideCoachRuntimeAllowed(pathname)) return
     return scheduleIdle(() => {
       void warmupGuideLlmEngine()
     }, 3500)
-  }, [])
+  }, [pathname])
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return
@@ -907,6 +909,7 @@ export function DashboardRiderCore() {
     const onAttemptStatsEarly = pLowerEarly.includes('/dashboard/routes/attempt-stats')
 
     const pushWarmupOnce = (ctx: Parameters<typeof buildNavigationWarmup>[1]) => {
+      if (!isGuideCoachRuntimeAllowed(pathname)) return
       const richRouteWarmup = !onRouteDetailEarly || Boolean(ctx.routeDetailSummary)
       if (lastNavWarmupKeyRef.current === sessionKey && !richRouteWarmup) return
       if (richRouteWarmup) lastNavWarmupKeyRef.current = sessionKey
@@ -1023,6 +1026,7 @@ export function DashboardRiderCore() {
             'analyzing',
         })
 
+        if (!isGuideCoachRuntimeAllowed(pathname)) return
         if (mainTab || isRouteDetailViewPath(pathname) || isAttemptReplayPath(pathname)) return
 
         const navEvent: GuideUiEvent = {
@@ -1622,7 +1626,11 @@ export function DashboardRiderCore() {
      activeTitle,
      activeSubtitle,
      isLoadingPulse,
-     showMessageBubble: showMessageBubble && !hideCoachBubbleForVoice,
+     showMessageBubble:
+       showMessageBubble &&
+       !hideCoachBubbleForVoice &&
+       externalEvent?.source !== 'toast' &&
+       isGuideCoachRuntimeAllowed(pathname),
      hideForVoice: hideCoachBubbleForVoice,
      onSetMessageVisible: setMessageVisible,
      coachEngagement,

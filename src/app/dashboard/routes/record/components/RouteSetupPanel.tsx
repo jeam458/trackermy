@@ -65,11 +65,11 @@ export function RouteSetupPanel({
 
   return (
     <div
-      className="fixed inset-0 z-[10030] flex flex-col justify-end bg-black/60 backdrop-blur-sm sm:justify-center sm:p-4"
+      className="fixed inset-0 z-[10030] flex flex-col items-start justify-start bg-black/60 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-labelledby="route-setup-title"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="mx-auto mb-0 flex max-h-[min(88vh,780px)] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-white/15 bg-[#161a20] shadow-2xl sm:mb-0 sm:rounded-2xl">
+      <div className="mx-auto flex max-h-[min(88vh,780px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#161a20] shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
           <h2 id="route-setup-title" className="text-base font-semibold text-white">
             {existingOnly ? 'Seleccionar ruta existente' : '¿Qué ruta deseas recorrer?'}
@@ -156,17 +156,18 @@ export function RouteSetupPanel({
                 <button type="button" onClick={onRefreshDistance} disabled={checkingPosition}
                   className="text-xs font-medium text-gdh-brand-highlight underline-offset-2 hover:underline disabled:opacity-50"
                 >
-                  {checkingPosition ? 'Midiendo…' : 'Actualizar distancia al inicio'}
+                  {checkingPosition ? 'Midiendo…' : 'Actualizar distancia (suavizada)'}
                 </button>
               </div>
               <SelectedRoutePreviewMap route={selectedRouteForPreview} className="h-40 w-full overflow-hidden rounded-xl border border-white/10" />
               <p className="text-xs text-slate-400">
-                Debes estar a ≤ {ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M} m del inicio para poder{' '}
-                <span className="text-slate-200">Iniciar ruta</span>.
+                Acércate al partidor (zona ~{ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M} m; se amplía si el GPS
+                es impreciso) para{' '}
+                <span className="text-slate-200">Iniciar ruta</span> o Play en la GoPro.
                 {distanceToStartM != null && (
                   <> Ahora: <strong className="text-gdh-brand-highlight">{Math.round(distanceToStartM)} m</strong></>
                 )}
-                {distanceToStartM != null && distanceToStartM > ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M && (
+                {distanceToStartM != null && distanceToStartM > ROUTE_ATTEMPT_ARM_MAX_DISTANCE_M + 25 && (
                   <span className="block pt-1 text-amber-200/90">Acércate al punto de salida o elige otra ruta.</span>
                 )}
               </p>

@@ -44,6 +44,7 @@ export const profileMessagesEn: ProfileMessages = {
     uploading: 'Uploading…',
     mainBadge: 'Main',
     removePhotoAria: 'Remove photo',
+    nextPhotoAria: 'Next photo',
     uploadPrimary: 'Upload main photo',
     changePrimary: 'Change main photo',
     morePhotos: 'More photos',

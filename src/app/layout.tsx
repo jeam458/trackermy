@@ -5,7 +5,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { OAuthDeepLinkHandler } from "@/components/auth/OAuthDeepLinkHandler";
 import { AppBootstrapGate } from "@/components/bootstrap/AppBootstrapGate";
 
-/** Principal UI: menos “plantilla SaaS genérica”; encaja paleta terracotta PATT (ver globals.css). */
+/** Principal UI; paleta BLU3 (azul acero + pelaje) en globals.css. */
 const pattSans = Plus_Jakarta_Sans({
   variable: "--font-patt",
   subsets: ["latin"],
@@ -14,7 +14,7 @@ const pattSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "PATT",
+  title: "BLU3",
   description: "Tu compañero de descenso: rutas, actividad y ranking",
   manifest: "/manifest.json"
 };

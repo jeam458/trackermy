@@ -9,6 +9,8 @@ import { DashboardLocaleProvider } from './components/DashboardLocaleProvider'
 import { DashboardSidebarProvider } from '@/lib/dashboard/DashboardSidebarContext'
 import { DashboardSidebar } from './components/DashboardSidebar'
 import { DashboardPageChromeProvider } from '@/lib/dashboard/DashboardPageChromeContext'
+import { Suspense } from 'react'
+import { DashboardHardwareBack } from './components/DashboardHardwareBack'
 
 export default function DashboardLayout({
   children,
@@ -31,6 +33,9 @@ export default function DashboardLayout({
             </main>
             <DashboardBottomNav />
             <DashboardSidebar />
+            <Suspense fallback={null}>
+              <DashboardHardwareBack />
+            </Suspense>
           </div>
           </DashboardPageChromeProvider>
         </DashboardSidebarProvider>

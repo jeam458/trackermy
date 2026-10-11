@@ -9,14 +9,37 @@ import {
   type RuntimeBootstrapStatus,
 } from '@/lib/runtimeBootstrap'
 
+/** Evita bloquear la app si Supabase/IndexedDB tarda o falla. */
+const BOOTSTRAP_GATE_TIMEOUT_MS = 12_000
+
 /** Evita un flash de “círculo vacío” cuando el bootstrap ya está en caché. */
 const MIN_BOOTSTRAP_LOADER_MS = 600
+
+const BOOTSTRAP_UI_READY_KEY = 'patt:bootstrap-ui-ready'
 
 const initialStatus: RuntimeBootstrapStatus = {
   running: false,
   done: false,
   stage: 'idle',
   message: 'Iniciando…',
+}
+
+/** Si esta sesión del WebView ya pasó el arranque, un return no debe volver a tapar la app. */
+function bootstrapUiAlreadyReady(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return sessionStorage.getItem(BOOTSTRAP_UI_READY_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markBootstrapUiReady() {
+  try {
+    sessionStorage.setItem(BOOTSTRAP_UI_READY_KEY, '1')
+  } catch {
+    /* almacenamiento bloqueado */
+  }
 }
 
 function waitMs(ms: number) {
@@ -32,19 +55,37 @@ export function AppBootstrapGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false
     const startedAt = Date.now()
+    const skipLoader = bootstrapUiAlreadyReady()
+    if (skipLoader) setReady(true)
+
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) {
+        markBootstrapUiReady()
+        setReady(true)
+      }
+    }, BOOTSTRAP_GATE_TIMEOUT_MS)
 
     void bootstrapRuntimeOnce((next) => {
       if (!cancelled) setStatus(next)
     }).then(async (finalStatus) => {
-      if (cancelled || !finalStatus.done) return
-      const elapsed = Date.now() - startedAt
-      const remain = Math.max(0, MIN_BOOTSTRAP_LOADER_MS - elapsed)
-      if (remain > 0) await waitMs(remain)
-      if (!cancelled) setReady(true)
+      if (cancelled) return
+      if (finalStatus.done || finalStatus.stage === 'error') {
+        window.clearTimeout(timeoutId)
+        if (!skipLoader) {
+          const elapsed = Date.now() - startedAt
+          const remain = Math.max(0, MIN_BOOTSTRAP_LOADER_MS - elapsed)
+          if (remain > 0) await waitMs(remain)
+        }
+        if (!cancelled) {
+          markBootstrapUiReady()
+          setReady(true)
+        }
+      }
     })
 
     return () => {
       cancelled = true
+      window.clearTimeout(timeoutId)
     }
   }, [])
 

@@ -78,7 +78,7 @@ function MapLayerStylePickerPortal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[5000] flex items-end justify-center p-3 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]"
+      className="fixed inset-0 z-[5000] flex items-start justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
       role="presentation"
     >
       <button

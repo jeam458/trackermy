@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, existsSync, renameSync } from "node:fs";
+import { readFileSync, existsSync, renameSync, rmSync } from "node:fs";
 
 function loadEnvLocal() {
   const p = ".env.local";
@@ -51,8 +51,14 @@ if (!remote) {
   const hadApiRoutes = existsSync(apiDir);
   if (hadMiddleware) renameSync(mw, mwBak);
   if (hadApiRoutes) renameSync(apiDir, apiBak);
+  // Evita types residuales de `next dev` que apuntan a src/app/api.
   try {
-    const nb = spawnSync("npx", ["next", "build"], {
+    if (existsSync(".next")) rmSync(".next", { recursive: true, force: true });
+  } catch {
+    /* noop */
+  }
+  try {
+    const nb = spawnSync("npx", ["next", "build", "--webpack"], {
       stdio: "inherit",
       shell: true,
       env: { ...process.env, CAPACITOR_STATIC: "1" },

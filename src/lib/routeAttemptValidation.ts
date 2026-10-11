@@ -21,7 +21,8 @@ export function effectiveGateRadiusM(
   if (accuracyM == null || !Number.isFinite(accuracyM) || accuracyM <= 0) {
     return base
   }
-  const inflated = base + 0.65 * accuracyM
+  // Más margen con CE95 malo (bosque / cañón) sin abrir de más el fotocélula virtual.
+  const inflated = base + 0.75 * Math.min(accuracyM, 35)
   return Math.min(ROUTE_ATTEMPT_START_END_RADIUS_MAX_M, Math.max(base, inflated))
 }
 

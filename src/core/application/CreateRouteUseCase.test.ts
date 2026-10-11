@@ -176,10 +176,36 @@ describe('GPSTrackProcessingService', () => {
       )
 
       expect(validation.valid).toBe(false)
-      expect(validation.errors).toContain('La ruta debe tener al menos 100 metros de longitud')
+      expect(validation.errors).toContain('La ruta debe tener al menos 8 metros de longitud')
     })
 
-    it('permite guardar si el GPS crudo recorrió ≥100m aunque el polyline procesado sea más corto', () => {
+    it('permite guardar un salto de unos 12 m', () => {
+      const start: [number, number] = [-12.0464, -77.0428]
+      const end: [number, number] = [-12.04629, -77.0428]
+      const processed = [
+        {
+          latitude: start[0],
+          longitude: start[1],
+          orderIndex: 0,
+          isFiltered: false,
+          confidence: 1,
+        },
+        {
+          latitude: end[0],
+          longitude: end[1],
+          orderIndex: 1,
+          isFiltered: false,
+          confidence: 1,
+        },
+      ] as import('@/core/domain/GPSTrack').ProcessedTrackPoint[]
+
+      const validation = service.validateRoute(start, end, processed, {
+        recordedPathKm: 0.012,
+      })
+      expect(validation.valid).toBe(true)
+    })
+
+    it('permite guardar si el GPS crudo recorrió ≥8 m aunque el polyline procesado sea más corto', () => {
       const start: [number, number] = [-12.0464, -77.0428]
       const end: [number, number] = [-12.0455, -77.0428]
       const processed = [
@@ -203,7 +229,7 @@ describe('GPSTrackProcessingService', () => {
         recordedPathKm: 0.12,
       })
       expect(validation.valid).toBe(true)
-      expect(validation.errors).not.toContain('La ruta debe tener al menos 100 metros de longitud')
+      expect(validation.errors).not.toContain('La ruta debe tener al menos 8 metros de longitud')
     })
   })
 

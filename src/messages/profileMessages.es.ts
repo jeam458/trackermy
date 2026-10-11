@@ -47,6 +47,7 @@ export const profileMessages = {
     uploading: 'Subiendo…',
     mainBadge: 'Principal',
     removePhotoAria: 'Quitar foto',
+    nextPhotoAria: 'Siguiente foto',
     uploadPrimary: 'Subir foto principal',
     changePrimary: 'Cambiar principal',
     morePhotos: 'Más fotos',

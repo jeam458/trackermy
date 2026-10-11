@@ -3,6 +3,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.includes('-auth-token') && cookie.value.length > 0)
 
   /** Evitar redirect a login sobre assets en `public/` (p. ej. logo del loader). */
   const isPublicAsset =
@@ -48,6 +51,7 @@ export async function updateSession(request: NextRequest) {
     const { data } = await supabase.auth.getUser()
     user = data.user
   } catch (err) {
+    if (hasAuthCookie) return supabaseResponse
     // Red caída, URL/claves mal puestas, proxy, etc. → fetch falla en Edge (no siempre hay `cause`).
     if (process.env.NODE_ENV === 'development') {
       console.warn(

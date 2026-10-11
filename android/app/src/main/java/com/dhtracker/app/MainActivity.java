@@ -1,6 +1,9 @@
 package com.dhtracker.app;
 
 import android.content.Intent;
+import android.os.Bundle;
+import com.dhtracker.app.plugins.OpenGoProPlugin;
+import com.dhtracker.app.plugins.PattRidePlugin;
 import com.getcapacitor.BridgeActivity;
 
 /**
@@ -8,6 +11,13 @@ import com.getcapacitor.BridgeActivity;
  * hay que actualizar el intent para que Capacitor/App dispare appUrlOpen con la URL.
  */
 public class MainActivity extends BridgeActivity {
+
+  @Override
+  public void onCreate(Bundle savedInstanceState) {
+    registerPlugin(OpenGoProPlugin.class);
+    registerPlugin(PattRidePlugin.class);
+    super.onCreate(savedInstanceState);
+  }
 
   @Override
   protected void onNewIntent(Intent intent) {

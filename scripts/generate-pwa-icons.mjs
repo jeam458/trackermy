@@ -1,8 +1,8 @@
 /**
- * Genera iconos PWA 512×512 desde la marca guardDh (`public/brand/guarddh-logo.jpg`),
- * la misma imagen que usa `BrandLogoLoader` en `/brand/guarddh-logo.jpg`.
+ * Genera iconos PWA desde `public/brand/blu3-logo.png` (recortado, sin fondo).
+ * Preferible: `python scripts/rebuild_blu3_icons.py` (también regenera Android).
  *
- * Requiere sharp (dependencia transitiva). Ejecutar: node scripts/generate-pwa-icons.mjs
+ * Requiere sharp. Ejecutar: node scripts/generate-pwa-icons.mjs
  */
 import { existsSync } from 'fs'
 import sharp from 'sharp'
@@ -11,10 +11,10 @@ import { dirname, join } from 'path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, '..', 'public')
-const logoPath = join(publicDir, 'brand', 'guarddh-logo.jpg')
+const logoPath = join(publicDir, 'brand', 'blu3-logo.png')
 
 const W = 512
-const bg = '#121820' // alineado con --gdh-canvas-2 / manifest theme
+const bg = '#1A1D22'
 
 if (!existsSync(logoPath)) {
   console.error(`No se encuentra el logo: ${logoPath}`)
@@ -22,10 +22,11 @@ if (!existsSync(logoPath)) {
 }
 
 /**
- * Logo centrado sobre fondo slate (letterboxing si hace falta).
- * @param {number} innerMax - lado máximo del logo en px (zona segura menor en maskable).
+ * Logo centrado ocupando casi todo el canvas (sin letterboxing exagerado).
+ * @param {number} fill - fracción del lado del canvas (0–1).
  */
-async function composeIcon(innerMax) {
+async function composeIcon(fill) {
+  const innerMax = Math.round(W * fill)
   const logoBuf = await sharp(logoPath)
     .resize(innerMax, innerMax, { fit: 'inside', withoutEnlargement: false })
     .toBuffer()
@@ -35,12 +36,17 @@ async function composeIcon(innerMax) {
   }).composite([{ input: logoBuf, gravity: 'center' }])
 }
 
-/** purpose=any: logo un poco más grande para lectura en launcher. */
-const roundedImg = await composeIcon(450)
-await roundedImg.png().toFile(join(publicDir, 'icon512_rounded.png'))
+const anyImg = await composeIcon(0.94)
+await anyImg.png().toFile(join(publicDir, 'icon-512.png'))
+await anyImg.png().toFile(join(publicDir, 'icon512_rounded.png'))
 
-/** purpose=maskable: más margen (~80% zona útil) para recortes circulares / squircle del SO. */
-const maskableImg = await composeIcon(400)
+const small = await composeIcon(0.94)
+await sharp(await small.png().toBuffer())
+  .resize(192, 192)
+  .png()
+  .toFile(join(publicDir, 'icon-192.png'))
+
+const maskableImg = await composeIcon(0.78)
 await maskableImg.png().toFile(join(publicDir, 'icon512_maskable.png'))
 
-console.log('OK: public/icon512_rounded.png, public/icon512_maskable.png (desde brand/guarddh-logo.jpg)')
+console.log('OK: icon-192/512 + icon512_rounded/maskable (desde brand/blu3-logo.png)')

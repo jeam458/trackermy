@@ -30,6 +30,7 @@ export function DashboardPageShell({
 }: DashboardPageShellProps) {
   const pathname = usePathname() || ''
   const hideBottomReserve = pathname.startsWith('/dashboard/routes/record')
+  const immersiveMapScreen = hideBottomReserve
   const { registerPageShell, setContentReady } = useDashboardPageChrome()
 
   useEffect(() => {
@@ -45,14 +46,20 @@ export function DashboardPageShell({
     <div className={cn('flex min-h-0 flex-1 flex-col', className)}>
       <div className="relative z-40 w-full shrink-0">{header}</div>
       <div
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]"
+        className={cn(
+          'min-h-0 w-full flex-1',
+          immersiveMapScreen
+            ? 'flex flex-col overflow-hidden'
+            : 'overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]',
+        )}
         data-dashboard-scroll-region
       >
         <div
           className={cn(
-            'mx-auto space-y-3.5 p-3',
-            maxWidthClass[contentMaxWidth],
-            hideBottomReserve ? 'pb-6' : 'pb-[max(6.5rem,calc(env(safe-area-inset-bottom)+5.5rem))]',
+            immersiveMapScreen ? 'flex min-h-0 w-full max-w-none flex-1 flex-col' : 'mx-auto',
+            !immersiveMapScreen && 'space-y-3.5 p-3',
+            !immersiveMapScreen && maxWidthClass[contentMaxWidth],
+            hideBottomReserve ? (immersiveMapScreen ? 'pb-0' : 'pb-6') : 'pb-[max(6.5rem,calc(env(safe-area-inset-bottom)+5.5rem))]',
             contentClassName,
           )}
         >

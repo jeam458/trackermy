@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 
-const COLORS = ['#e37845', '#c55a2f', '#fbbf24', '#faf8f5', '#94a3b8', '#f472b6']
+const COLORS = ['#d98544', '#507da0', '#fbbf24', '#faf8f5', '#94a3b8', '#f472b6']
 
 type Piece = {
   id: number

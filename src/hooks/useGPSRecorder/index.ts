@@ -29,6 +29,7 @@ import {
   snapWindowToReferenceHmm,
 } from '@/lib/liveRouteHmmSnap'
 import { logGpsSnapDiagnostic } from '@/lib/gpsSnapDiagnostics'
+import { projectOntoTrackVector } from '@/lib/gpsVectorPathSmooth'
 import type { HmmSegment } from '@/lib/mapMatchHmm'
 import { DEFAULT_GPS_FILTER_CONFIG } from '@/core/domain/GPSTrack'
 import {
@@ -40,17 +41,32 @@ import {
   type GateTimingPoint,
   type RouteAttemptGateTiming,
 } from '@/lib/routeAttemptGateTiming'
-import { ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH } from '@/lib/routeAttemptConstants'
 import {
-  createOffRouteTracker,
-  effectiveGateRadiusM,
-  type OffRouteTracker,
-} from '@/lib/routeAttemptValidation'
-import type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig } from './types'
+  ROUTE_ATTEMPT_MIN_COVERAGE_FOR_FINISH,
+  ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH,
+} from '@/lib/routeAttemptConstants'
+import { createDistanceSmoother } from '@/lib/distanceToStartSmooth'
+import {
+  createFallDetectorState,
+  pushFallSample,
+  shouldPredictiveFinishAuto,
+  type FallDetectorState,
+} from '@/lib/rideVectorGateLogic'
+import {
+  createRideRouteVectorTracker,
+  type RideRouteVectorTracker,
+} from '@/lib/rideRouteVectorTracker'
+import {
+  closeOpenPauseIntervals,
+  endPauseInterval,
+  startPauseInterval,
+} from '@/lib/recordingPauseIntervals'
+import { effectiveGateRadiusM } from '@/lib/routeAttemptValidation'
+import type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig, RecordingStopReason, RecordingPauseInterval } from './types'
 import { DEFAULT_OPTIONS } from './defaults'
 import { calculateSpeed, mergeClosingFix } from './utils'
-export { formatTime, formatDistance, formatSpeed } from './utils'
-export type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig } from './types'
+export { formatTime, formatRideDuration, formatDistance, formatSpeed } from './utils'
+export type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig, RecordingStopReason } from './types'
 
 /**
  * Hook para grabación de track GPS en tiempo real
@@ -77,6 +93,8 @@ export function useGPSRecorder(
   const [routeAttemptGateTiming, setRouteAttemptGateTiming] =
     useState<RouteAttemptGateTiming | null>(null)
   const [startGateCrossed, setStartGateCrossed] = useState(false)
+  const [recordingPauseIntervals, setRecordingPauseIntervals] = useState<RecordingPauseInterval[]>([])
+  const [lastStopReason, setLastStopReason] = useState<RecordingStopReason | null>(null)
 
   const watchIdRef = useRef<number | null>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
@@ -114,23 +132,32 @@ export function useGPSRecorder(
   const recordingArmedWallMsRef = useRef<number | null>(null)
   /**
    * Epoch ms del instante en que el cronómetro empezó (o se reanudó tras pausa).
-   * `elapsed = floor((now - anchor) / 1000)` evita quedarse atrás cuando el OS congela `setInterval` con pantalla apagada o en segundo plano.
+   * `elapsed = (now - anchor) / 1000` con ms; evita quedarse atrás si el OS congela setInterval.
    */
   const elapsedAnchorEpochMsRef = useRef<number | null>(null)
-  /** Último segundo mostrado (para pausa y sync). */
+  /** Último tiempo mostrado en segundos fraccionarios (pausa / sync). */
   const elapsedWallDisplayRef = useRef(0)
+  const routeAttemptGateTimingRef = useRef<RouteAttemptGateTiming | null>(null)
   const routeGateCumRef = useRef<number[]>([])
   const routeGatePathRef = useRef<MapPathNode[]>([])
   const routeGateSegmentsRef = useRef<HmmSegment[]>([])
   const liveHmmBufferRef = useRef<Array<{ latitude: number; longitude: number }>>([])
-  const offRouteTrackerRef = useRef<OffRouteTracker>(createOffRouteTracker())
+  const offRouteTrackerRef = useRef<RideRouteVectorTracker | null>(null)
+  const offRouteAbortTriggeredRef = useRef(false)
+  const startGateCrossedRef = useRef(false)
+  const recordingPauseIntervalsRef = useRef<RecordingPauseInterval[]>([])
   const prevStartGateSampleRef = useRef<
     (GateTimingPoint & { distM: number; timestamp: Date }) | null
   >(null)
-  /** Distancia a la meta en el fix anterior (solo intento con ruta). */
+  /** Distancia a la meta en el fix anterior (suavizada; solo intento con ruta). */
   const prevDistanceToEndMRef = useRef<number | null>(null)
+  /** Suavizado distancia→meta (misma lógica que partidor; evita false triggers). */
+  const distanceToEndSmoothRef = useRef(createDistanceSmoother({ windowSize: 5, alpha: 0.42 }))
   /** Evita disparar dos veces el auto-stop al cruzar el radio de meta. */
   const finishAutoStopDoneRef = useRef(false)
+  /** Detector de caída por colapso de velocidad (vector). */
+  const fallDetectorRef = useRef<FallDetectorState>(createFallDetectorState())
+  const fallAbortTriggeredRef = useRef(false)
   const stopRecordingRef = useRef<
     ((options?: StopRecordingOptions) => Promise<MapPoint[]>) | null
   >(null)
@@ -146,10 +173,14 @@ export function useGPSRecorder(
       routeGatePathRef.current = norm
       routeGateCumRef.current = cumulativeMeters(norm)
       routeGateSegmentsRef.current = referencePathToHmmSegments(norm)
+      offRouteTrackerRef.current = createRideRouteVectorTracker(norm, {
+        baseOffRouteM: g.maxOffRouteM,
+      })
     } else {
       routeGatePathRef.current = []
       routeGateCumRef.current = []
       routeGateSegmentsRef.current = []
+      offRouteTrackerRef.current = null
     }
     liveHmmBufferRef.current = []
   }, [opts.routeAttemptGates])
@@ -160,6 +191,12 @@ export function useGPSRecorder(
   useEffect(() => {
     isPausedRef.current = isPaused
   }, [isPaused])
+  useEffect(() => {
+    startGateCrossedRef.current = startGateCrossed
+  }, [startGateCrossed])
+  useEffect(() => {
+    recordingPauseIntervalsRef.current = recordingPauseIntervals
+  }, [recordingPauseIntervals])
   useEffect(() => {
     pointsRef.current = points
   }, [points])
@@ -210,7 +247,8 @@ export function useGPSRecorder(
     if (isPausedRef.current) return
     const anchor = elapsedAnchorEpochMsRef.current
     if (anchor == null) return
-    const next = Math.max(0, Math.floor((Date.now() - anchor) / 1000))
+    // Precisión de carrera: segundos con milisegundos (no redondear a 1 s).
+    const next = Math.max(0, (Date.now() - anchor) / 1000)
     elapsedWallDisplayRef.current = next
     setElapsedTime(next)
   }, [])
@@ -220,7 +258,7 @@ export function useGPSRecorder(
     applyElapsedFromWallClock()
     timerRef.current = setInterval(() => {
       applyElapsedFromWallClock()
-    }, 1000)
+    }, 100)
   }, [applyElapsedFromWallClock])
 
   const fetchOneShotFix = useCallback((): Promise<MapPoint | null> => {
@@ -279,7 +317,10 @@ export function useGPSRecorder(
         )
         setDistanceMetersToStart(dS)
         setDistanceMetersToEnd(
-          haversineMeters(latitude, longitude, gates.endLat, gates.endLng)
+          distanceToEndSmoothRef.current.push(
+            haversineMeters(latitude, longitude, gates.endLat, gates.endLng),
+            accuracy
+          )
         )
         setCurrentAccuracy(accuracy ?? null)
 
@@ -327,10 +368,13 @@ export function useGPSRecorder(
         setAwaitingStartGate(false)
         const armed = recordingArmedWallMsRef.current ?? crossingEpochMs
         const offsets = computeStartGateOffsets(armed, crossingEpochMs)
-        setRouteAttemptGateTiming({
+        const startTiming: RouteAttemptGateTiming = {
           ...offsets,
           finishApproachMs: null,
-        })
+        }
+        routeAttemptGateTimingRef.current = startTiming
+        setRouteAttemptGateTiming(startTiming)
+        startGateCrossedRef.current = true
         setStartGateCrossed(true)
         elapsedAnchorEpochMsRef.current = crossingEpochMs
         elapsedWallDisplayRef.current = 0
@@ -338,9 +382,6 @@ export function useGPSRecorder(
         setElapsedTime(0)
         startElapseTimer()
       } else if (gates) {
-        setDistanceMetersToEnd(
-          haversineMeters(latitude, longitude, gates.endLat, gates.endLng)
-        )
         setDistanceMetersToStart(
           haversineMeters(
             latitude,
@@ -349,6 +390,7 @@ export function useGPSRecorder(
             gates.startLng
           )
         )
+        // Distancia a meta se actualiza abajo (bloque finish) con el mismo suavizado.
       }
 
       const point: MapPoint = {
@@ -418,6 +460,23 @@ export function useGPSRecorder(
               ),
             }
           : point
+
+      // Ruta libre / sin polilínea publicada: proyección vectorial sobre el rumbo
+      // (mata ruido lateral sin acumular zigzag). Con ruta publicada el HMM/snap manda.
+      if (!routeGatesRef.current) {
+        const lastVec = lastPointRef.current
+        const br = lastSegmentBearingRef.current
+        if (lastVec && br != null) {
+          const projected = projectOntoTrackVector(lastVec, outPoint, br)
+          if (projected.applied) {
+            outPoint = {
+              ...outPoint,
+              latitude: projected.latitude,
+              longitude: projected.longitude,
+            }
+          }
+        }
+      }
 
       let snapMethod: 'none' | 'polyline' | 'hmm' = 'none'
       const gPathSnap = routeGatePathRef.current
@@ -499,15 +558,35 @@ export function useGPSRecorder(
       if (
         routeGatesRef.current &&
         gPath.length >= 2 &&
-        gCum.length === gPath.length
+        gCum.length === gPath.length &&
+        offRouteTrackerRef.current
       ) {
-        const gSnap = snapToPath(point.latitude, point.longitude, gPath, gCum)
-        if (gSnap) {
-          const { offRoute } = offRouteTrackerRef.current.push(
-            gSnap.distanceToPathM,
-            accuracy
-          )
-          if (offRoute) setRouteAttemptOffRoute(true)
+        const speedForVector =
+          outPoint.speed ?? nextSegment.lastSegmentSpeedMps ?? null
+        const vectorHit = offRouteTrackerRef.current.push({
+          latitude: point.latitude,
+          longitude: point.longitude,
+          accuracyM: accuracy,
+          speedMps: speedForVector,
+          startGateCrossed: startGateCrossedRef.current,
+        })
+        if (vectorHit?.offRoute) {
+          setRouteAttemptOffRoute(true)
+          if (
+            startGateCrossedRef.current &&
+            !offRouteAbortTriggeredRef.current &&
+            routeGatesRef.current
+          ) {
+            offRouteAbortTriggeredRef.current = true
+            setLastStopReason('off_route_abort')
+            opts.onOffRouteAbort?.()
+            queueMicrotask(() => {
+              void stopRecordingRef.current?.({
+                flushLastFix: false,
+                stopReason: 'off_route_abort',
+              })
+            })
+          }
         }
       }
 
@@ -520,14 +599,17 @@ export function useGPSRecorder(
       const gActive = routeGatesRef.current
       if (!gActive) {
         prevDistanceToEndMRef.current = null
+        distanceToEndSmoothRef.current.reset()
       } else if (
         !awaitingStartGateRef.current &&
         !finishAutoStopDoneRef.current &&
         !stoppingRef.current
       ) {
-        const dEnd = haversineMeters(latitude, longitude, gActive.endLat, gActive.endLng)
+        const dEndRaw = haversineMeters(latitude, longitude, gActive.endLat, gActive.endLng)
+        const dEnd = distanceToEndSmoothRef.current.push(dEndRaw, accuracy)
         const prevD = prevDistanceToEndMRef.current
         prevDistanceToEndMRef.current = dEnd
+        setDistanceMetersToEnd(dEnd)
 
         let pathProgress = 0
         const gP = routeGatePathRef.current
@@ -540,19 +622,63 @@ export function useGPSRecorder(
           }
         }
 
+        const coverage01 = offRouteTrackerRef.current?.getCoverage01() ?? 0
+
         const finishRadius = effectiveGateRadiusM(accuracy, gActive.startEndRadiusM)
+        // Cruce con distancia suavizada: menos falsos positivos por spike GPS.
         const enteredFinish =
           prevD != null &&
           prevD > finishRadius &&
           dEnd <= finishRadius
+
+        const speedNow =
+          outPoint.speed ??
+          lastSegmentSpeedMpsRef.current ??
+          null
+
+        const predictiveFinish = shouldPredictiveFinishAuto({
+          distanceToEndM: dEnd,
+          prevDistanceToEndM: prevD,
+          radiusM: finishRadius,
+          speedMps: speedNow,
+          pathProgress,
+        })
+
+        const routeCoveredEnough =
+          coverage01 >= ROUTE_ATTEMPT_MIN_COVERAGE_FOR_FINISH
+
         if (
-          enteredFinish &&
-          pathProgress >= ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH
+          (enteredFinish || predictiveFinish) &&
+          pathProgress >= ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH &&
+          routeCoveredEnough
         ) {
           finishAutoStopDoneRef.current = true
+          setLastStopReason('finish_auto')
           queueMicrotask(() => {
-            void stopRecordingRef.current?.()
+            void stopRecordingRef.current?.({ stopReason: 'finish_auto' })
           })
+        } else if (
+          !fallAbortTriggeredRef.current &&
+          startGateCrossedRef.current
+        ) {
+          const fallPush = pushFallSample(fallDetectorRef.current, {
+            speedMps: speedNow,
+            distanceToEndM: dEnd,
+            radiusM: finishRadius,
+            startGateCrossed: true,
+          })
+          fallDetectorRef.current = fallPush.state
+          if (fallPush.fell) {
+            fallAbortTriggeredRef.current = true
+            setLastStopReason('fall_abort')
+            opts.onFallAbort?.()
+            queueMicrotask(() => {
+              void stopRecordingRef.current?.({
+                flushLastFix: false,
+                stopReason: 'fall_abort',
+              })
+            })
+          }
         }
       }
     },
@@ -562,6 +688,7 @@ export function useGPSRecorder(
       opts.mapMatchMaxSnapMeters,
       opts.hardRejectAccuracyM,
       opts.liveKalmanEnabled,
+      opts.onFallAbort,
       startElapseTimer,
     ]
   )
@@ -704,18 +831,21 @@ export function useGPSRecorder(
       setAwaitingStartGate(true)
       setRouteAttemptOffRoute(false)
       setStartGateCrossed(false)
-      offRouteTrackerRef.current.reset()
+      offRouteTrackerRef.current?.reset()
+      offRouteAbortTriggeredRef.current = false
       prevStartGateSampleRef.current = null
       setDistanceMetersToStart(null)
       setDistanceMetersToEnd(null)
       setStartTime(null)
       elapsedAnchorEpochMsRef.current = null
+      routeAttemptGateTimingRef.current = null
       setRouteAttemptGateTiming(null)
     } else {
       const nowMs = Date.now()
       elapsedAnchorEpochMsRef.current = nowMs
       elapsedWallDisplayRef.current = 0
       setStartTime(new Date(nowMs))
+      routeAttemptGateTimingRef.current = null
       setRouteAttemptGateTiming(null)
     }
     setElapsedTime(0)
@@ -725,7 +855,7 @@ export function useGPSRecorder(
     lastRawAcceptedRef.current = null
     liveKalmanRef.current.reset()
     liveHmmBufferRef.current = []
-    offRouteTrackerRef.current.reset()
+    offRouteTrackerRef.current?.reset()
     prevStartGateSampleRef.current = null
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
@@ -737,7 +867,10 @@ export function useGPSRecorder(
     stoppingRef.current = false
     setMaxSessionSpeedMps(null)
     prevDistanceToEndMRef.current = null
+    distanceToEndSmoothRef.current.reset()
     finishAutoStopDoneRef.current = false
+    fallDetectorRef.current = createFallDetectorState()
+    fallAbortTriggeredRef.current = false
     setStartGateCrossed(false)
 
     if (Capacitor.isNativePlatform()) {
@@ -793,9 +926,15 @@ export function useGPSRecorder(
     (options?: StopRecordingOptions): Promise<MapPoint[]> => {
       const flushLastFix = options?.flushLastFix !== false
       const skipRouteAttemptValidation = options?.skipRouteAttemptValidation === true
+      const stopReason = options?.stopReason ?? 'manual'
 
       stoppingRef.current = true
       setIsPaused(false)
+      setLastStopReason(stopReason)
+
+      const closedPauses = closeOpenPauseIntervals(recordingPauseIntervalsRef.current)
+      recordingPauseIntervalsRef.current = closedPauses
+      setRecordingPauseIntervals(closedPauses)
 
       if (watchIdRef.current !== null) {
         navigator.geolocation.clearWatch(watchIdRef.current)
@@ -808,9 +947,10 @@ export function useGPSRecorder(
       }
       elapsedAnchorEpochMsRef.current = null
 
-      const applyFinishGateTiming = (pts: MapPoint[]) => {
+      const applyFinishGateTiming = (pts: MapPoint[]): RouteAttemptGateTiming | null => {
         const g = routeGatesRef.current
-        if (!g || pts.length < 1) return
+        const prevTiming = routeAttemptGateTimingRef.current
+        if (!g || pts.length < 1) return prevTiming
         const finishRadius = effectiveGateRadiusM(
           pts[pts.length - 1]!.accuracy,
           g.startEndRadiusM
@@ -826,16 +966,17 @@ export function useGPSRecorder(
         const finishCrossingEpochMs =
           estimateFinishCrossingEpochMs(gatePts, g.endLat, g.endLng, finishRadius) ??
           undefined
-        setRouteAttemptGateTiming((prev) =>
-          prev
-            ? { ...prev, finishApproachMs: fa, finishCrossingEpochMs }
-            : {
-                startOffsetWallMs: 0,
-                startOffsetGpsMs: 0,
-                finishApproachMs: fa,
-                finishCrossingEpochMs,
-              }
-        )
+        const nextTiming: RouteAttemptGateTiming = prevTiming
+          ? { ...prevTiming, finishApproachMs: fa, finishCrossingEpochMs }
+          : {
+              startOffsetWallMs: 0,
+              startOffsetGpsMs: 0,
+              finishApproachMs: fa,
+              finishCrossingEpochMs,
+            }
+        routeAttemptGateTimingRef.current = nextTiming
+        setRouteAttemptGateTiming(nextTiming)
+        return nextTiming
       }
 
       if (!flushLastFix) {
@@ -844,12 +985,13 @@ export function useGPSRecorder(
         setAwaitingStartGate(false)
         awaitingStartGateRef.current = false
         const out = pointsRef.current
+        let timing = routeAttemptGateTimingRef.current
         if (!skipRouteAttemptValidation && out.length > 0) {
-          applyFinishGateTiming(out)
+          timing = applyFinishGateTiming(out)
         }
         const delivered = [...out]
         if (!skipRouteAttemptValidation && delivered.length > 0) {
-          opts.onRecordingStopped?.(delivered)
+          opts.onRecordingStopped?.(delivered, { gateTiming: timing })
         }
         return Promise.resolve(delivered)
       }
@@ -867,11 +1009,12 @@ export function useGPSRecorder(
         stoppingRef.current = false
         setAwaitingStartGate(false)
         awaitingStartGateRef.current = false
+        let timing = routeAttemptGateTimingRef.current
         if (!skipRouteAttemptValidation && next.length > 0) {
-          applyFinishGateTiming(next)
+          timing = applyFinishGateTiming(next)
         }
         if (!skipRouteAttemptValidation && next.length > 0) {
-          opts.onRecordingStopped?.(next)
+          opts.onRecordingStopped?.(next, { gateTiming: timing })
         }
         return next
       })
@@ -890,73 +1033,58 @@ export function useGPSRecorder(
     }
     const anchor = elapsedAnchorEpochMsRef.current
     if (anchor != null) {
-      const next = Math.max(0, Math.floor((Date.now() - anchor) / 1000))
+      const next = Math.max(0, (Date.now() - anchor) / 1000)
       elapsedWallDisplayRef.current = next
       setElapsedTime(next)
       elapsedAnchorEpochMsRef.current = null
     }
 
     setIsPaused(true)
+    setRecordingPauseIntervals((prev) => {
+      const next = startPauseInterval(prev)
+      recordingPauseIntervalsRef.current = next
+      return next
+    })
 
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current)
       watchIdRef.current = null
     }
-    nativeGpsRef.current?.stopSession()
+    if (!Capacitor.isNativePlatform()) {
+      nativeGpsRef.current?.stopSession()
+    }
   }, [])
 
   const resumeRecording = useCallback(() => {
     setIsPaused(false)
+    setRecordingPauseIntervals((prev) => {
+      const next = endPauseInterval(prev)
+      recordingPauseIntervalsRef.current = next
+      return next
+    })
 
     if (!awaitingStartGateRef.current) {
       const carry = elapsedWallDisplayRef.current
       elapsedAnchorEpochMsRef.current = Date.now() - carry * 1000
+      startElapseTimer()
     } else {
       elapsedAnchorEpochMsRef.current = null
     }
 
     if (Capacitor.isNativePlatform()) {
-      if (!nativeGpsRef.current) nativeGpsRef.current = new GPSTrackingService()
-      void (async () => {
-        const ok = await nativeGpsRef.current!.startSession(
-          (reading) => {
-            ingestPosition(
-              reading.latitude,
-              reading.longitude,
-              reading.altitude,
-              reading.accuracy,
-              reading.timestamp,
-              reading.speed
-            )
-          },
-          (msg) => setError(msg),
-          true,
-          1000,
-          15000
-        )
-        if (!ok) {
-          setIsPaused(true)
-          return
-        }
-        if (!awaitingStartGateRef.current) {
-          startElapseTimer()
-        }
-      })()
-    } else {
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        handlePosition,
-        handleError,
-        {
-          enableHighAccuracy: true,
-          maximumAge: 1000,
-          timeout: 10000,
-        }
-      )
-      if (!awaitingStartGateRef.current) {
-        startElapseTimer()
-      }
+      return
     }
-  }, [handlePosition, handleError, ingestPosition, startElapseTimer])
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      handlePosition,
+      handleError,
+      {
+        enableHighAccuracy: true,
+        maximumAge: 1000,
+        timeout: 10000,
+      }
+    )
+  }, [handlePosition, handleError, startElapseTimer])
 
   // Limpiar grabación
   const clearRecording = useCallback(() => {
@@ -969,17 +1097,26 @@ export function useGPSRecorder(
     setRouteAttemptOffRoute(false)
     setDistanceMetersToStart(null)
     setDistanceMetersToEnd(null)
+    routeAttemptGateTimingRef.current = null
     setRouteAttemptGateTiming(null)
     recordingArmedWallMsRef.current = null
     elapsedAnchorEpochMsRef.current = null
     elapsedWallDisplayRef.current = 0
     prevDistanceToEndMRef.current = null
+    distanceToEndSmoothRef.current.reset()
     finishAutoStopDoneRef.current = false
+    fallDetectorRef.current = createFallDetectorState()
+    fallAbortTriggeredRef.current = false
     lastPointRef.current = null
     lastRawAcceptedRef.current = null
     liveKalmanRef.current.reset()
     liveHmmBufferRef.current = []
-    offRouteTrackerRef.current.reset()
+    offRouteTrackerRef.current?.reset()
+    offRouteAbortTriggeredRef.current = false
+    startGateCrossedRef.current = false
+    setRecordingPauseIntervals([])
+    recordingPauseIntervalsRef.current = []
+    setLastStopReason(null)
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
     arclengthAlongRefMRef.current = 0
@@ -1001,7 +1138,22 @@ export function useGPSRecorder(
       if (!isRecordingRef.current || isPausedRef.current) return
       if (elapsedAnchorEpochMsRef.current == null) return
       applyElapsedFromWallClock()
-      lastRealGpsAtMsRef.current = Date.now()
+      const gapMs = Date.now() - lastRealGpsAtMsRef.current
+      if (gapMs > 12_000 && nativeGpsRef.current) {
+        void fetchOneShotFix().then((fix) => {
+          if (!fix || !isRecordingRef.current || isPausedRef.current) return
+          ingestPosition(
+            fix.latitude,
+            fix.longitude,
+            fix.altitude,
+            fix.accuracy,
+            fix.timestamp ?? new Date(),
+            fix.speed
+          )
+        })
+      } else {
+        lastRealGpsAtMsRef.current = Date.now()
+      }
     }
 
     document.addEventListener('visibilitychange', syncOnForeground)
@@ -1018,7 +1170,7 @@ export function useGPSRecorder(
       document.removeEventListener('visibilitychange', syncOnForeground)
       removeAppResume?.()
     }
-  }, [applyElapsedFromWallClock])
+  }, [applyElapsedFromWallClock, fetchOneShotFix, ingestPosition])
 
   useEffect(() => {
     return () => {
@@ -1048,6 +1200,8 @@ export function useGPSRecorder(
     distanceMetersToEnd,
     routeAttemptGateTiming,
     startGateCrossed,
+    recordingPauseIntervals,
+    lastStopReason,
     startRecording,
     stopRecording,
     pauseRecording,

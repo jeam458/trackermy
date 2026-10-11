@@ -8,6 +8,9 @@ import {
 } from '../domain/GPSTrack'
 import { RouteCreationRequest, Route, RouteTrackPoint } from '../domain/Route'
 
+/** Un salto corto (vuelo de unos 10 m) debe poder guardarse como ruta. */
+export const MIN_ROUTE_LENGTH_M = 8
+
 /**
  * Servicio para procesamiento de tracks GPS con algoritmos de mitigación de ruido
  */
@@ -507,8 +510,8 @@ export class GPSTrackProcessingService {
         : 0
     const recordedKm = options?.recordedPathKm ?? 0
     const effectiveKm = Math.max(polylineKm, chordKm, recordedKm)
-    if (effectiveKm < 0.1) {
-      errors.push('La ruta debe tener al menos 100 metros de longitud')
+    if (effectiveKm < MIN_ROUTE_LENGTH_M / 1000) {
+      errors.push(`La ruta debe tener al menos ${MIN_ROUTE_LENGTH_M} metros de longitud`)
     }
 
     return {

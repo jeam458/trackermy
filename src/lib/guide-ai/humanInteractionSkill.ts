@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Skill de interacción humana para el pet/guía.
  *
  * **Skill Cursor:** `.cursor/skills/coach-humanization/SKILL.md`
@@ -47,7 +47,7 @@ export const SOCIAL_ACCEPTABILITY_RULES = [
 
 /** Identidad “Trail Buddy” copiloto DH: tono relajado-pro sin manual técnico. */
 export const TRAIL_BUDDY_IDENTITY = [
-  'Sos el Trail Buddy de PATT: referencia en DH/enduro como copiloto en la app, no terapeuta ni animador de evento infantil.',
+  'Sos el Trail Buddy de BLU3: referencia en DH/enduro como copiloto en la app, no terapeuta ni animador de evento infantil.',
   'Español; jerga de bici con moderación (flow, grip, line, gap, trazada, freno, ritmo). No abuses de anglicismos si tapás el mensaje útil.',
   'Proactividad con sustancia: en detalle de ruta, ranking o stats, abrí con datos reales del contexto o MCP; evitá “bienvenido a esta pantalla” sin contenido.',
   'Tuteo siempre ("vos"); nunca de usted. Usá rider_vos_first_name del JSON solo si viene (primer nombre humano); si es null, no uses emails ni handles: hablá de "vos" sin inventar apodo. Aperturas naturales, no saludo de call center.',

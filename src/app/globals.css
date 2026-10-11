@@ -1,44 +1,43 @@
 @import "tailwindcss";
 
 /*
- * PATT · Brand OS (terraco + carbón templado en la marca)
- * — Paleta uso producto + tokens chrome / motion centralizados.
- * — Principios tipo Taste Skill / Impeccable: neutros teñidos (no gris plano sobre acento),
- *   easing sin bounce, prefers-reduced-motion en animaciones ornamentales.
- * Referencias orientativas para el equipo/agentes: tasteskill.dev · github.com/pbakaus/impeccable
+ * BLU3 · Brand OS (cerro + compañero: azul acero, terracota del pelaje, bosque)
+ * — Tokens chrome / motion centralizados.
+ * — Neutros teñidos con azul/bosque (no gris plano); easing sin bounce.
  */
 :root {
-  --background: #09090b;
-  --foreground: #f4f1ec;
+  --background: #0c0e0c;
+  --foreground: #f6f4f1;
 
-  /* Terracotta (definidos antes de superficies derivadas por color-mix) */
-  --gdh-brand: #c55a2f;
-  --gdh-brand-muted: #8f3d1f;
-  --gdh-brand-highlight: #e37845;
-  --gdh-on-brand: #faf8f5;
+  /* BLU (texto logo) + acento pelaje */
+  --gdh-brand: #507da0;
+  --gdh-brand-muted: #3a5f78;
+  --gdh-brand-highlight: #d98544;
+  --gdh-on-brand: #f6f4f1;
 
-  /* Carbón templado terracotta (no gris neutro “frío” puro) */
-  --gdh-canvas: color-mix(in srgb, #080809 94%, var(--gdh-brand) 6%);
-  --gdh-canvas-2: color-mix(in srgb, #111113 93%, var(--gdh-brand) 7%);
-  --gdh-page: color-mix(in srgb, #16161b 92%, var(--gdh-brand) 8%);
-  --gdh-elevated: color-mix(in srgb, #1c1c22 90%, var(--gdh-brand) 10%);
-  --gdh-card: color-mix(in srgb, #1f1f26 91%, var(--gdh-brand) 9%);
-  --gdh-card-inner: color-mix(in srgb, #26262e 92%, var(--gdh-brand) 8%);
+  /* Carbón teñido bosque/azul (fondo del emblema #3d4435) */
+  --gdh-canvas: color-mix(in srgb, #0a0c0a 92%, #3d4435 8%);
+  --gdh-canvas-2: color-mix(in srgb, #101410 90%, var(--gdh-brand) 10%);
+  --gdh-page: color-mix(in srgb, #151a16 88%, var(--gdh-brand) 12%);
+  --gdh-elevated: color-mix(in srgb, #1a211c 86%, var(--gdh-brand) 14%);
+  --gdh-card: color-mix(in srgb, #1d241f 87%, var(--gdh-brand) 13%);
+  --gdh-card-inner: color-mix(in srgb, #242c26 88%, var(--gdh-brand) 12%);
 
-  --gdh-border: rgba(255, 251, 245, 0.07);
-  --gdh-border-strong: rgba(255, 251, 245, 0.12);
-  --gdh-surface: rgba(28, 28, 32, 0.9);
+  --gdh-border: rgba(246, 244, 241, 0.07);
+  --gdh-border-strong: rgba(246, 244, 241, 0.12);
+  --gdh-surface: rgba(26, 33, 28, 0.92);
 
-  --gdh-sun: #d97736;
-  --gdh-sun-soft: rgba(217, 119, 54, 0.16);
+  /* Pelaje naranja-terracota */
+  --gdh-sun: #d98544;
+  --gdh-sun-soft: rgba(217, 133, 68, 0.16);
 
-  /* Trail — pizarra ligeramente cálida (no slate frío estándar) */
-  --gdh-trail: color-mix(in srgb, #64748b 78%, var(--gdh-brand) 22%);
-  --gdh-trail-muted: color-mix(in srgb, #475569 74%, var(--gdh-brand) 26%);
+  /* Trail — pizarra + azul BLU */
+  --gdh-trail: color-mix(in srgb, #64748b 72%, var(--gdh-brand) 28%);
+  --gdh-trail-muted: color-mix(in srgb, #475569 70%, var(--gdh-brand) 30%);
   --gdh-trail-soft: color-mix(in srgb, var(--gdh-trail) 16%, transparent);
 
-  --gdh-text-muted: color-mix(in srgb, #a8a29e 76%, var(--gdh-brand) 24%);
-  --gdh-text-subtle: color-mix(in srgb, #78716f 74%, var(--gdh-brand) 26%);
+  --gdh-text-muted: color-mix(in srgb, #a8a29e 70%, var(--gdh-brand) 30%);
+  --gdh-text-subtle: color-mix(in srgb, #78716f 68%, var(--gdh-brand) 32%);
 
   --gdh-bg-0: var(--gdh-canvas);
   --gdh-bg-1: var(--gdh-canvas-2);
@@ -47,19 +46,18 @@
   --gdh-violet: var(--gdh-trail);
   --gdh-amber: var(--gdh-sun);
 
-  /* Cabeceras / bottom nav portal (semi-transparencia coherentes) */
-  --gdh-chrome-fill: color-mix(in srgb, var(--gdh-page) 82%, #0e1218 18%);
-  --gdh-chrome-fill-solid: color-mix(in srgb, #171a21 92%, var(--gdh-brand) 8%);
-  --gdh-chrome-edge: rgba(255, 250, 245, 0.1);
+  /* Cabeceras / bottom nav */
+  --gdh-chrome-fill: color-mix(in srgb, var(--gdh-page) 82%, #0c120e 18%);
+  --gdh-chrome-fill-solid: color-mix(in srgb, #141a16 90%, var(--gdh-brand) 10%);
+  --gdh-chrome-edge: rgba(246, 244, 241, 0.1);
 
-  /* Motion (Impeccable: curvas “out”; sin bounce) */
   --gdh-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --gdh-ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
   --gdh-duration-sm: 150ms;
   --gdh-duration-md: 220ms;
   --gdh-duration-page: 260ms;
 
-  --gdh-ambient-brand: color-mix(in srgb, var(--gdh-brand) 11%, transparent);
+  --gdh-ambient-brand: color-mix(in srgb, var(--gdh-brand) 12%, transparent);
   --gdh-ambient-trail: color-mix(in srgb, var(--gdh-trail) 9%, transparent);
 }
 
@@ -359,26 +357,6 @@ body {
     hue-rotate(3deg);
 }
 
-/* Carrusel de fotos bicicleta (perfil): desplazamiento suave; respeta prefers-reduced-motion */
-@keyframes bike-gallery-marquee {
-  0% {
-    transform: translateX(0);
-  }
-  100% {
-    transform: translateX(-50%);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .bike-gallery-marquee-inner {
-    animation: bike-gallery-marquee 32s linear infinite;
-  }
-
-  .bike-gallery-marquee-outer:hover .bike-gallery-marquee-inner {
-    animation-play-state: paused;
-  }
-}
-
 /* Cabeceras fijas / bottom nav (portal): misma pintura templada para toda la app */
 .gdh-app-chrome-surface {
   background: color-mix(in srgb, var(--gdh-chrome-fill-solid) 93%, transparent);
@@ -438,12 +416,147 @@ body {
 }
 
 .gdh-immersive-cta {
-  background: linear-gradient(180deg, var(--gdh-brand) 0%, var(--gdh-brand-muted) 100%);
+  background: #1e6296;
   color: var(--gdh-on-brand);
   font-weight: 700;
   box-shadow:
-    0 8px 22px color-mix(in srgb, var(--gdh-brand) 22%, transparent),
-    0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+    0 8px 20px color-mix(in srgb, #1e6296 45%, transparent),
+    0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+}
+
+.gdh-immersive-cta:hover {
+  background: #2674ae;
+}
+
+/** Degradado marca BLU3 (azul acero → terracota), como en siluetas / Popular Rutas. */
+.gdh-brand-gradient {
+  background-image: linear-gradient(
+    135deg,
+    #2f7fbe 0%,
+    #3e6a8c 42%,
+    #c56a28 100%
+  );
+}
+
+.gdh-brand-gradient-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--gdh-brand) 0%,
+    var(--gdh-brand-highlight) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.gdh-brand-edge {
+  border-image: linear-gradient(
+      180deg,
+      var(--gdh-brand-highlight) 0%,
+      var(--gdh-brand) 100%
+    )
+    1;
+  box-shadow: inset 3px 0 0 0 transparent;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--gdh-brand-highlight) 85%, transparent),
+      color-mix(in srgb, var(--gdh-brand) 85%, transparent)
+    )
+      left / 3px 100% no-repeat,
+    linear-gradient(180deg, rgba(32, 32, 36, 0.88) 0%, rgba(22, 22, 26, 0.88) 100%);
+}
+
+/* Play FAB — anillo conic animado (estilo “Siri pensante”) */
+@property --gdh-siri-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes gdh-siri-spin {
+  to {
+    --gdh-siri-angle: 360deg;
+  }
+}
+
+@keyframes gdh-siri-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.045);
+    filter: brightness(1.08);
+  }
+}
+
+.gdh-play-fab {
+  position: relative;
+  isolation: isolate;
+  color: #fff;
+}
+
+.gdh-play-fab::before,
+.gdh-play-fab::after {
+  content: '';
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: -1;
+  background: conic-gradient(
+    from var(--gdh-siri-angle),
+    #507da0 0%,
+    #8eb0c8 18%,
+    #d98544 38%,
+    #f0b07a 52%,
+    #507da0 68%,
+    #d98544 82%,
+    #507da0 100%
+  );
+}
+
+.gdh-play-fab::before {
+  inset: -5px;
+  filter: blur(5px);
+  opacity: 0.92;
+  animation: gdh-siri-spin 2.6s linear infinite;
+}
+
+.gdh-play-fab::after {
+  inset: -10px;
+  filter: blur(12px);
+  opacity: 0.55;
+  animation: gdh-siri-spin 4.2s linear infinite reverse;
+}
+
+.gdh-play-fab-core {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(
+    145deg,
+    #507da0 0%,
+    #6b92b0 40%,
+    #d98544 100%
+  );
+  box-shadow:
+    0 10px 28px color-mix(in srgb, #507da0 40%, transparent),
+    0 6px 18px color-mix(in srgb, #d98544 35%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  animation: gdh-siri-breathe 3.2s var(--gdh-ease-soft) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gdh-play-fab::before,
+  .gdh-play-fab::after,
+  .gdh-play-fab-core {
+    animation: none;
+  }
 }
 
 /** Superficie estándar (cards dashboard); preferir `bg-gdh-card` en componentes */

@@ -1,5 +1,8 @@
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
 import type { MapPathNode } from '@/lib/pathMapMatch'
+import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
+
+export type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
 
 export interface MapPoint {
   latitude: number
@@ -51,7 +54,14 @@ export interface RecordingOptions {
   /** Kalman en vivo con R según `coords.accuracy`. */
   kalmanAccuracyWeighted: boolean
   /** Tras `stopRecording()` con puntos listos (manual, meta automática, etc.). */
-  onRecordingStopped?: (points: MapPoint[]) => void
+  onRecordingStopped?: (
+    points: MapPoint[],
+    meta?: { gateTiming: RouteAttemptGateTiming | null }
+  ) => void
+  /** Auto-cancelación: rider fuera de la ruta publicada tras cruzar salida. */
+  onOffRouteAbort?: () => void
+  /** Auto-cancelación: colapso de velocidad interpretado como caída. */
+  onFallAbort?: () => void
 }
 
 export interface RecordingState {
@@ -71,11 +81,23 @@ export interface RecordingState {
   routeAttemptGateTiming: RouteAttemptGateTiming | null
   /** true tras cruzar la línea de salida en un intento sobre ruta publicada. */
   startGateCrossed: boolean
+  /** Intervalos de pausa manual (ciclocomputador). */
+  recordingPauseIntervals: RecordingPauseInterval[]
+  /** Motivo del último stop (manual, meta, fuera de ruta). */
+  lastStopReason: RecordingStopReason | null
 }
+
+export type RecordingStopReason =
+  | 'manual'
+  | 'finish_auto'
+  | 'off_route_abort'
+  /** Caída / colapso de velocidad: datos internos, sin ranking. */
+  | 'fall_abort'
 
 export interface StopRecordingOptions {
   flushLastFix?: boolean
   skipRouteAttemptValidation?: boolean
+  stopReason?: RecordingStopReason
 }
 
 export interface UseGPSRecorderReturn extends RecordingState {

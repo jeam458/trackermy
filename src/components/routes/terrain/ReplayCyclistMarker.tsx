@@ -110,7 +110,7 @@ function CyclistRearCompact({
           cy="40"
           r="9.5"
           fill="#1c1410"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="2.2"
           className={cn(playing && 'origin-[22px_40px] animate-[replay-cyclist-wheel_0.22s_linear_infinite]')}
         />
@@ -132,7 +132,7 @@ function CyclistRearCompact({
         <path
           d="M16 28 Q22 20 28 28"
           fill="#3d2e24"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
@@ -148,21 +148,21 @@ function CyclistRearCompact({
             playing && 'origin-[22px_34px] animate-[replay-cyclist-crank_0.22s_linear_infinite]'
           )}
         >
-          <circle cx="22" cy="34" r="2" fill="#c55a2f" />
+          <circle cx="22" cy="34" r="2" fill="#507da0" />
           <path d="M22 34 L18 38" stroke="#fbbf24" strokeWidth="1.8" strokeLinecap="round" />
           <path d="M22 34 L26 38" stroke="#fbbf24" strokeWidth="1.8" strokeLinecap="round" />
         </g>
         {/* Piernas (pedaleo alterno) */}
         <path
           d="M20 34 L17 40"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="2"
           strokeLinecap="round"
           className={cn(playing && 'animate-[replay-cyclist-leg-l_0.22s_ease-in-out_infinite]')}
         />
         <path
           d="M24 34 L27 40"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="2"
           strokeLinecap="round"
           className={cn(playing && 'animate-[replay-cyclist-leg-r_0.22s_ease-in-out_infinite]')}
@@ -202,7 +202,7 @@ function CyclistFrontCompact({
           cy="40"
           r="9.5"
           fill="#1c1410"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="2.2"
           className={cn(playing && 'origin-[22px_40px] animate-[replay-cyclist-wheel_0.22s_linear_infinite]')}
         />
@@ -211,7 +211,7 @@ function CyclistFrontCompact({
         <path
           d="M16 22 Q22 30 28 22 L26 16 Q22 20 18 16 Z"
           fill="#3d2e24"
-          stroke="#e37845"
+          stroke="#d98544"
           strokeWidth="1.5"
         />
       </svg>

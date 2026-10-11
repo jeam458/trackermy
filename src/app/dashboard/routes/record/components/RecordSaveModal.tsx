@@ -53,8 +53,8 @@ export function RecordSaveModal({
   if (!show) return null
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[2147483646] p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-slate-900 rounded-2xl p-4 sm:p-6 w-full max-w-2xl max-h-[min(95vh,900px)] overflow-y-auto border border-slate-800 my-auto">
+    <div className="fixed inset-0 z-[2147483646] flex items-start justify-center overflow-y-auto bg-black/50 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm sm:p-4">
+      <div className="w-full max-w-2xl max-h-[min(95vh,900px)] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
         <h2 className="text-xl font-bold text-white mb-3">
           {saveContext === 'new'
             ? 'Guardar ruta libre'

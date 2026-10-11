@@ -2,6 +2,7 @@
 
 import { Suspense, useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import { RouteEnhancementService } from '@/core/application/RouteEnhancementService'
@@ -47,6 +48,7 @@ function preferredRecorderMime(): string | undefined {
 
 function EditRoutePageInner() {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const searchParams = useSearchParams()
   const routeId = searchParams.get('id') ?? ''
   const toast = useToast()
@@ -428,7 +430,7 @@ function EditRoutePageInner() {
 
   // Cancelar y volver
   const handleCancel = () => {
-    router.back()
+    goDashboardBack()
   }
 
   // Limpiar puntos

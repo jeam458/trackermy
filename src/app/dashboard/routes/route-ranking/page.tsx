@@ -2,6 +2,7 @@
 
 import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBack'
 import Link from 'next/link'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { SegmentedButton, mobileStyles } from '@/components/ui/mobile-primitives'
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
+import { formatRideDuration } from '@/lib/formatRideDuration'
 
 interface RankingEntry {
   attemptId: string
@@ -44,10 +46,7 @@ type RankingMode = 'weekly' | 'total'
 const PAGE_SIZE = 25
 
 function formatTime(seconds: number): string {
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  const ms = Math.floor((seconds % 1) * 100)
-  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
+  return formatRideDuration(seconds)
 }
 
 function formatDate(dateStr: string): string {
@@ -116,6 +115,7 @@ function RiderAvatar({
 
 function RouteRankingContent() {
   const router = useRouter()
+  const goDashboardBack = useDashboardBack()
   const searchParams = useSearchParams()
   const routeId = searchParams.get('id')
   const [route, setRoute] = useState<RouteData | null>(null)
@@ -316,7 +316,7 @@ function RouteRankingContent() {
           leading={
             <button
               type="button"
-              onClick={() => router.back()}
+              onClick={goDashboardBack}
               className={cn(DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS)}
               aria-label="Volver"
             >

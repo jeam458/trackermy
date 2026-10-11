@@ -190,6 +190,10 @@ export function buildGuideNarrationFullPrompt(input: {
     ? `Biblioteca coach_knowledge_evidence (origen: ${coachKnowledgeEvidence.knowledge_source ?? coachSource}): árbol curado; si es database, crece en Supabase sin redeploy. Máximo una idea por turno; literature_synthesis / practice_consensus / program_design_meta según nodo; sin URLs inventadas.`
     : ''
 
+  const coachRagHard = context.coachRagEvidence?.chunks?.length
+    ? `coach_rag_evidence: chunks semánticos pgvector (${context.coachRagEvidence.embedding_model}). Priorizá el de mayor similarity si encaja con el momento; máximo UNA idea al dato del rider; no copies literal si no calza.`
+    : ''
+
   const riderSpectrumHard = context.riderCoachingSpectrum
     ? 'rider_coaching_spectrum: heurística interna (no certificación). Ajustá profundidad a suggested_coach_level; si vienen dominant_route_difficulty, dominant_difficulty_rank, avg_route_catalog_elevation_gain_m o route_terrain_hint_es, usalos para calibrar el tono (terreno vs ritmo) sin contradecir attempt_summary/replay; no etiquetes al rider oficialmente.'
     : ''
@@ -284,6 +288,7 @@ export function buildGuideNarrationFullPrompt(input: {
           })()
         : null,
       coach_knowledge_evidence: coachKnowledgeEvidence,
+      coach_rag_evidence: context.coachRagEvidence ?? null,
       rider_coaching_spectrum: context.riderCoachingSpectrum ?? null,
       maintenance_hints: context.maintenanceHints ?? null,
       guide_interaction_session: sessionHint
@@ -307,6 +312,7 @@ export function buildGuideNarrationFullPrompt(input: {
     replayFollowupHard,
     idleProbeHard,
     coachLibraryHard,
+    coachRagHard,
     riderSpectrumHard,
     maintenanceHintsHard,
     affectiveLayer,

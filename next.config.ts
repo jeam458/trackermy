@@ -1,10 +1,11 @@
 import type { NextConfig } from "next";
 import withSerwistInit from "@serwist/next";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildProductionContentSecurityPolicy } from "./src/lib/buildContentSecurityPolicy";
 
 const isCapacitorStatic = process.env.CAPACITOR_STATIC === "1";
-const projectRoot = "/Users/work/Desktop/mi proy/trackermy";
+const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 const withSerwist = withSerwistInit({
   swSrc: "src/app/sw.ts",
@@ -34,18 +35,11 @@ function securityHeaders():
 }
 
 const nextConfig: NextConfig = {
-  turbopack: {
-    root: projectRoot,
-  },
   outputFileTracingRoot: projectRoot,
   headers: securityHeaders,
   webpack: (config) => {
-    const modules = config.resolve?.modules ?? [];
     config.resolve = config.resolve ?? {};
-    config.resolve.modules = [
-      path.join(projectRoot, "node_modules"),
-      ...modules,
-    ];
+    config.resolve.modules = [path.join(projectRoot, "node_modules"), ...(config.resolve.modules ?? [])];
     return config;
   },
   ...(isCapacitorStatic

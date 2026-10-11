@@ -9,6 +9,8 @@ import { RouteCreationRequest } from '@/core/domain/Route'
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import { GPSTrackProcessingService } from '@/core/application/CreateRouteUseCase'
 import type { PerformanceMetrics } from '@/services/RoutePerformanceService'
+import { uploadStoredFreeRide } from '@/lib/saveRecordedFreeRide'
+import { releaseSyncSession, tryClaimSyncSession } from '@/lib/syncSessionClaim'
 
 export type SyncStatus = 'idle' | 'syncing' | 'success' | 'error' | 'waiting'
 
@@ -159,7 +161,12 @@ class SyncManager {
       const {
         data: { user },
         error: authError,
-      } = await supabase.auth.getUser()
+      } = await Promise.race([
+        supabase.auth.getUser(),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('timeout')), 8_000)
+        }),
+      ])
 
       if (authError || !user) {
         throw new Error('Usuario no autenticado. Inicia sesión para sincronizar.')
@@ -171,6 +178,14 @@ class SyncManager {
       for (let i = 0; i < pendingSessions.length; i++) {
         const session = pendingSessions[i]
 
+        let draft = false
+        try {
+          draft = JSON.parse(session.metadata || '{}').type === 'capture-draft'
+        } catch {
+          draft = false
+        }
+        if (draft) continue
+
         try {
           await this.syncSingleSession(session, user.id)
           syncedCount++
@@ -179,9 +194,13 @@ class SyncManager {
         } catch (error) {
           console.error(`Error sincronizando sesión ${session.id}:`, error)
           failedCount++
-
-          // Marcar como fallida
-          await indexedDBService.updateSessionStatus(session.id, 'failed', new Date())
+          const message = error instanceof Error ? error.message : ''
+          const retryable = /timeout|fetch|network|failed|offline|señal|load failed/i.test(message)
+          if (!retryable && session.syncAttempts >= 8) {
+            await indexedDBService.updateSessionStatus(session.id, 'failed', new Date())
+          } else {
+            await indexedDBService.updateSessionStatus(session.id, 'completed', new Date())
+          }
         }
       }
 
@@ -230,7 +249,9 @@ class SyncManager {
       timestamp: Date
       accuracy?: number
     }>
-  }): Promise<void> {
+    /** El llamador sube él mismo. No disparar sync hasta que suelte el intento. */
+    deferSync?: boolean
+  }): Promise<string> {
     if (params.gpsPoints.length < 2) {
       throw new Error('Se requieren al menos 2 puntos GPS')
     }
@@ -284,9 +305,11 @@ class SyncManager {
       pendingPoints: pending.points,
     })
 
-    if (typeof navigator !== 'undefined' && navigator.onLine && !this.isSyncing) {
+    if (!params.deferSync && typeof navigator !== 'undefined' && navigator.onLine && !this.isSyncing) {
       void this.syncPendingData()
     }
+
+    return sessionId
   }
 
   private async syncRouteAttemptSession(
@@ -351,6 +374,7 @@ class SyncManager {
       type?: string
       routeId?: string
       performance?: PerformanceMetrics
+      trackType?: 'trail' | 'pavement' | 'mixed'
     } = {}
     try {
       if (session.metadata) {
@@ -361,7 +385,24 @@ class SyncManager {
     }
 
     if (meta.type === 'route-attempt' && meta.routeId && meta.performance) {
-      await this.syncRouteAttemptSession(session, userId, meta.routeId, meta.performance)
+      if (!tryClaimSyncSession(session.id)) return
+      try {
+        await this.syncRouteAttemptSession(session, userId, meta.routeId, meta.performance)
+      } finally {
+        releaseSyncSession(session.id)
+      }
+      return
+    }
+
+    if (meta.type === 'capture-draft') return
+
+    if (meta.type === 'free-ride') {
+      if (!tryClaimSyncSession(session.id)) return
+      try {
+        await uploadStoredFreeRide(session, userId)
+      } finally {
+        releaseSyncSession(session.id)
+      }
       return
     }
 
@@ -399,7 +440,7 @@ class SyncManager {
       name: session.name || `Ruta offline ${new Date(session.createdAt).toLocaleDateString()}`,
       description: session.description || 'Grabada sin conexión',
       difficulty: (session.difficulty as any) || 'Intermediate',
-      trackType: 'trail',
+      trackType: meta.trackType || 'trail',
       startCoord: [startPoint.latitude, startPoint.longitude],
       endCoord: [endPoint.latitude, endPoint.longitude],
       trackPoints: processedTrack.points.map((p) => ({
@@ -411,17 +452,80 @@ class SyncManager {
       isPublic: session.isPublic,
     }
 
-    // Guardar en Supabase
-    const route = await this.routeRepository.createRoute(routeData, userId)
-
-    // Marcar como sincronizada
-    await indexedDBService.updateSessionStatus(session.id, 'synced', new Date())
-    await indexedDBService.markSessionPointsAsSynced(session.id)
-
-    console.log(`Sesión ${session.id} sincronizada exitosamente como ruta ${route.id}`)
+    if (!tryClaimSyncSession(session.id)) return
+    try {
+      const route = await this.routeRepository.createRoute(routeData, userId)
+      await indexedDBService.updateSessionStatus(session.id, 'synced', new Date())
+      await indexedDBService.markSessionPointsAsSynced(session.id)
+      console.log(`Sesión ${session.id} sincronizada exitosamente como ruta ${route.id}`)
+    } finally {
+      releaseSyncSession(session.id)
+    }
   }
 
   // Guardar sesión offline para sincronizar después
+  /** Ruta dibujada o grabada: queda en el teléfono aunque Supabase no responda. */
+  async queueCreatedRoute(data: {
+    name: string
+    description?: string
+    difficulty?: string
+    isPublic?: boolean
+    trackType?: 'trail' | 'pavement' | 'mixed'
+    startPoint: { latitude: number; longitude: number }
+    endPoint: { latitude: number; longitude: number }
+    points: Array<{
+      latitude: number
+      longitude: number
+      altitude?: number | null
+      accuracy?: number | null
+      timestamp?: Date | string
+      speed?: number | null
+    }>
+    userId: string
+  }): Promise<string> {
+    const sessionId = `route-${generateId()}`
+    const now = new Date().toISOString()
+    await indexedDBService.saveSession({
+      id: sessionId,
+      userId: data.userId,
+      name: data.name,
+      description: data.description || null,
+      difficulty: data.difficulty || 'Intermediate',
+      isPublic: data.isPublic ?? true,
+      startPoint: JSON.stringify(data.startPoint),
+      endPoint: JSON.stringify(data.endPoint),
+      status: 'completed',
+      syncAttempts: 0,
+      lastSyncAttempt: null,
+      createdAt: now,
+      updatedAt: now,
+      metadata: JSON.stringify({
+        type: 'created-route',
+        trackType: data.trackType || 'trail',
+      }),
+    })
+    await indexedDBService.savePointsBatch(
+      data.points.map((p, index) => ({
+        sessionId,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        altitude: p.altitude ?? null,
+        accuracy: p.accuracy ?? null,
+        speed: p.speed ?? 0,
+        heading: null,
+        timestamp: p.timestamp instanceof Date ? p.timestamp.toISOString() : (p.timestamp || now),
+        orderIndex: index,
+        synced: false,
+      }))
+    )
+    const pending = await this.getPendingCount()
+    this.updateState({
+      pendingSessions: pending.sessions,
+      pendingPoints: pending.points,
+    })
+    return sessionId
+  }
+
   async saveOfflineSession(data: {
     name?: string
     description?: string

@@ -4,26 +4,32 @@ export const dynamic = 'force-static'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'PATT',
-    short_name: 'PATT',
-    description: 'Tu compañero de descenso: rutas, actividad y ranking.',
+    name: 'BLU3',
+    short_name: 'BLU3',
+    description: 'Tu compañero de descenso: rutas, actividad y ranking — con BLU3 en el cerro.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#09090b',
-    theme_color: '#c55a2f',
+    background_color: '#141a16',
+    theme_color: '#507DA0',
     icons: [
       {
-        src: '/icon512_maskable.png',
-        sizes: '512x512',
+        src: '/icon-192.png',
+        sizes: '192x192',
         type: 'image/png',
-        purpose: 'maskable'
+        purpose: 'any',
       },
       {
-        src: '/icon512_rounded.png',
+        src: '/icon-512.png',
         sizes: '512x512',
         type: 'image/png',
-        purpose: 'any'
-      }
+        purpose: 'any',
+      },
+      {
+        src: '/icon-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
     ],
   }
 }

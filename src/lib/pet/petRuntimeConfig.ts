@@ -35,8 +35,14 @@
  * - **Pet** → solo **refleja** `PetEmotion` + animaciones; la “inteligencia” de tono vive en el resolver y en la guía.
  */
 
-/** Incrementar al cambiar `public/brand/patt-pet.png` o `pet.svg` (invalida caché del fetch). */
-export const PET_BRAND_ASSET_VERSION = '6'
+/**
+ * Kill switch de producto: pet/mascota PATT fuera del runtime hasta reactivarlo.
+ * Cuando es `false`: no se monta el atlas, no se fetchean recetas BD, galería oculta.
+ */
+export const PET_FEATURE_ENABLED = false
+
+/** Incrementar al cambiar `public/brand/blu3-logo.png` / pet assets (invalida caché). */
+export const PET_BRAND_ASSET_VERSION = '12'
 
 /** SVG de marca servido desde `public/` (wrapper raster o vector legacy). */
 export const PET_BRAND_SVG_URL = `/brand/pet.svg?v=${PET_BRAND_ASSET_VERSION}`

@@ -97,7 +97,28 @@ export function BikeSetupCard({
     return out
   }, [imageUrl, catalogThumbnailUrl, galleryUrls])
 
-  const useMarquee = slides.length >= 2
+  const [slideIndex, setSlideIndex] = useState(0)
+  const [slideshowPaused, setSlideshowPaused] = useState(false)
+
+  useEffect(() => {
+    setSlideIndex((i) => (slides.length === 0 ? 0 : Math.min(i, slides.length - 1)))
+  }, [slides.length])
+
+  const goNextSlide = () => {
+    if (slides.length < 2) return
+    setSlideIndex((i) => (i + 1) % slides.length)
+  }
+
+  useEffect(() => {
+    if (isEditing || slideshowPaused || slides.length < 2) return
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return
+    }
+    const id = window.setInterval(() => {
+      setSlideIndex((i) => (i + 1) % slides.length)
+    }, 4000)
+    return () => window.clearInterval(id)
+  }, [slides.length, isEditing, slideshowPaused])
 
   useEffect(() => {
     if (rootRef.current) fadeSlideIn(rootRef.current, { duration: 480, y: [20, 0] })
@@ -164,11 +185,20 @@ export function BikeSetupCard({
     >
       <div className="flex justify-between items-center mb-4 relative z-10">
         <h3 className="font-semibold text-lg text-white tracking-tight flex items-center gap-2">{b.sectionTitle}</h3>
-        {!isEditing && (
+        {!isEditing && slides.length > 1 ? (
+          <button
+            type="button"
+            onClick={goNextSlide}
+            className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+            aria-label={b.nextPhotoAria}
+          >
+            <ChevronRight size={22} strokeWidth={2} />
+          </button>
+        ) : !isEditing ? (
           <span className="text-slate-500" aria-hidden>
             <ChevronRight size={22} strokeWidth={2} />
           </span>
-        )}
+        ) : null}
       </div>
 
       {isEditing && (
@@ -369,50 +399,47 @@ export function BikeSetupCard({
               </div>
             )}
           </div>
-        ) : useMarquee ? (
+        ) : (
           <div
-            className={`bike-gallery-marquee-outer overflow-hidden rounded-xl border border-white/10 bg-gdh-canvas-2 ${uploadingBike || uploadingGallery ? 'opacity-80' : ''}`}
+            className={`relative w-full overflow-hidden rounded-xl border border-white/10 bg-[#0f1316] ${uploadingBike || uploadingGallery ? 'opacity-85' : ''}`}
+            onPointerEnter={() => setSlideshowPaused(true)}
+            onPointerLeave={() => setSlideshowPaused(false)}
           >
-            <div className="bike-gallery-marquee-inner flex w-max gap-3 motion-reduce:!animate-none motion-reduce:max-w-full motion-reduce:flex-wrap motion-reduce:justify-center motion-reduce:w-full">
-              {[...slides, ...slides].map((src, i) => {
-                const logical = i % slides.length
-                const isPrimarySlot = logical === 0
+            <div className="relative aspect-[16/10] w-full">
+              {slides.map((src, idx) => {
+                const isActive = idx === slideIndex
+                const isPrimarySlot = idx === 0
                 return (
                   <div
-                    key={`mq-${i}-${src}`}
-                    className={`relative shrink-0 w-[min(78vw,260px)] h-[168px] rounded-lg overflow-hidden bg-[#0f1316] shadow-inner shadow-black/40 ${
+                    key={`slide-${src}-${idx}`}
+                    className={`absolute inset-0 transition-opacity duration-500 ease-out ${
+                      isActive ? 'opacity-100' : 'pointer-events-none opacity-0'
+                    } ${
                       isPrimarySlot && isEditing && !uploadingBike && onImageClick
-                        ? 'cursor-pointer ring-1 ring-white/15 hover:ring-gdh-brand/70'
+                        ? 'cursor-pointer'
                         : ''
                     }`}
                     onClick={
-                      isPrimarySlot && isEditing && !uploadingBike && onImageClick ? () => onImageClick() : undefined
+                      isActive && isPrimarySlot && isEditing && !uploadingBike && onImageClick
+                        ? () => onImageClick()
+                        : undefined
                     }
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={src}
-                      alt=""
-                      className={`w-full h-full object-contain p-2 filter drop-shadow-lg ${isPrimarySlot && isEditing ? 'transition-opacity hover:opacity-90' : ''}`}
-                    />
-                    <div
-                      className="pointer-events-none absolute inset-0 mix-blend-color opacity-35"
-                      style={{ backgroundColor: tint }}
-                      aria-hidden
-                    />
-                    {isPrimarySlot && isEditing && !uploadingBike && (
-                      <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[10px] text-white font-medium">
+                    <img src={src} alt="" className="h-full w-full object-cover object-center" />
+                    {isActive && isPrimarySlot && isEditing && !uploadingBike && (
+                      <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white">
                         {b.mainBadge}
                       </span>
                     )}
-                    {canRemoveSlide(src) && (
+                    {isActive && canRemoveSlide(src) && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           onRemoveGalleryUrl?.(src)
                         }}
-                        className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white hover:bg-red-500/90 z-10"
+                        className="absolute top-2 right-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white hover:bg-red-500/90"
                         aria-label={b.removePhotoAria}
                       >
                         <X size={14} aria-hidden />
@@ -422,50 +449,18 @@ export function BikeSetupCard({
                 )
               })}
             </div>
-          </div>
-        ) : (
-          <div className={`overflow-x-auto overflow-y-hidden rounded-xl border border-white/10 bg-gdh-canvas-2 pb-2 ${uploadingBike || uploadingGallery ? 'opacity-85' : ''}`}>
-            <div className="flex gap-3 min-w-max snap-x snap-mandatory px-1 py-1">
-              {slides.map((src, idx) => (
-                <div
-                  key={`static-${src}-${idx}`}
-                  className={`relative shrink-0 w-[min(78vw,260px)] h-[168px] snap-center rounded-lg overflow-hidden bg-[#0f1316] ${
-                    idx === 0 && isEditing && !uploadingBike && onImageClick
-                      ? 'cursor-pointer ring-1 ring-white/15 hover:ring-gdh-brand/70'
-                      : ''
-                  }`}
-                  onClick={
-                    idx === 0 && isEditing && !uploadingBike && onImageClick ? () => onImageClick() : undefined
-                  }
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={src}
-                    alt=""
-                    className="w-full h-full object-contain p-2 filter drop-shadow-lg"
+            {slides.length > 1 ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center gap-1.5">
+                {slides.map((_, idx) => (
+                  <span
+                    key={`dot-${idx}`}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === slideIndex ? 'w-4 bg-white' : 'w-1.5 bg-white/40'
+                    }`}
                   />
-                  <div className="pointer-events-none absolute inset-0 mix-blend-color opacity-35" style={{ backgroundColor: tint }} aria-hidden />
-                  {idx === 0 && isEditing && !uploadingBike && (
-                    <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/55 px-2 py-0.5 text-[10px] text-white font-medium">
-                      {b.mainBadge}
-                    </span>
-                  )}
-                  {canRemoveSlide(src) && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onRemoveGalleryUrl?.(src)
-                      }}
-                      className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white hover:bg-red-500/90 z-10"
-                      aria-label={b.removePhotoAria}
-                    >
-                      <X size={14} aria-hidden />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         )}
 

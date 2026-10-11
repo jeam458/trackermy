@@ -8,7 +8,7 @@ import { motion } from 'framer-motion'
 import { Globe, BarChart2, MapPinned, User, Play } from 'lucide-react'
 import { animate, gentlePulse } from '@/lib/animeUi'
 import { useLocale } from '@/lib/i18n/LocaleProvider'
-import { recordScreenPathWithEntry } from '@/lib/recordScreenEntry'
+import { clearRecordDeepLinkCache, recordScreenPathWithEntry } from '@/lib/recordScreenEntry'
 import { EntryChoiceModal } from '@/app/dashboard/routes/record/components/EntryChoiceModal'
 import { cn } from '@/lib/utils'
 import { DASHBOARD_BOTTOM_NAV_SURFACE_CLASS } from '@/app/dashboard/components/DashboardAppTopBar'
@@ -124,6 +124,7 @@ export function DashboardBottomNav() {
 
   const openRecordChoiceOrStartRouteView = () => {
     const p = pathname.replace(/\/$/, '')
+    // Solo desde la ficha de ruta el Play arranca esa ruta.
     if (p.startsWith('/dashboard/routes/view') && typeof window !== 'undefined') {
       const u = new URL(window.location.href)
       const routeId = u.searchParams.get('id') || u.searchParams.get('routeId')
@@ -132,6 +133,8 @@ export function DashboardBottomNav() {
         return
       }
     }
+    // Fuera del detalle: opciones (libre / nueva / existente). No arrastrar la última ruta vista.
+    clearRecordDeepLinkCache()
     setRecordChoiceOpen(true)
   }
 
@@ -151,7 +154,12 @@ export function DashboardBottomNav() {
         <span className="nav-tab-icon inline-flex">
           <Icon size={22} strokeWidth={active ? 2.25 : 1.75} />
         </span>
-        <span className="text-[9px] font-semibold tracking-wide uppercase truncate w-full text-center px-0.5">
+        <span
+          className={cn(
+            'w-full truncate px-0.5 text-center text-[9px] font-semibold uppercase tracking-wide',
+            active && 'gdh-brand-gradient-text',
+          )}
+        >
           {label}
         </span>
       </Link>
@@ -193,11 +201,13 @@ export function DashboardBottomNav() {
             whileTap={{ scale: 0.92 }}
             whileHover={{ y: -2 }}
             onClick={openRecordChoiceOrStartRouteView}
-            className="-mt-7 mb-0.5 flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gdh-brand to-gdh-brand-muted text-white shadow-lg shadow-[0_10px_28px_rgba(197,90,47,0.45)] ring-2 ring-white/25 ring-offset-2 ring-offset-gdh-canvas-2"
+            className="gdh-play-fab -mt-7 mb-0.5 h-14 w-14 shrink-0 rounded-full ring-2 ring-white/20 ring-offset-2 ring-offset-gdh-canvas-2"
           >
-            <Play className="h-7 w-7 translate-x-0.5" fill="currentColor" strokeWidth={0} aria-hidden />
+            <span className="gdh-play-fab-core">
+              <Play className="h-7 w-7 translate-x-0.5" fill="currentColor" strokeWidth={0} aria-hidden />
+            </span>
           </motion.button>
-          <span className="text-[9px] font-semibold tracking-wide uppercase text-gdh-brand-highlight/95">
+          <span className="gdh-brand-gradient-text text-[9px] font-semibold tracking-wide uppercase">
             {messages.nav.recordFab}
           </span>
         </div>
@@ -226,6 +236,10 @@ export function DashboardBottomNav() {
         onSelectExisting={() => {
           setRecordChoiceOpen(false)
           router.push(recordScreenPathWithEntry('existing'))
+        }}
+        onOpenSquad={() => {
+          setRecordChoiceOpen(false)
+          router.push(recordScreenPathWithEntry('squad'))
         }}
       />
     </>

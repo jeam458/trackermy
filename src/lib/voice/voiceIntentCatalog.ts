@@ -1,6 +1,7 @@
 import type { AppLocale } from '@/messages/types'
 import { isVoiceNavPathAllowed } from '@/lib/voice/voiceNavigateAllowlist'
 import { normalizeVoicePhrase } from '@/lib/voice/voicePrivacy'
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 
 export type VoiceShortcutRow = {
   id: string
@@ -18,7 +19,9 @@ const BUILTIN_ES: Array<{ needles: string[]; path: string }> = [
   { needles: ['rutas', 'mis rutas', 'mapa de rutas'], path: '/dashboard/routes' },
   { needles: ['ranking', 'rankings', 'clasificacion'], path: '/dashboard/ranking' },
   { needles: ['notificaciones', 'avisos'], path: '/dashboard/notifications' },
-  { needles: ['mascota', 'pet gallery', 'galeria mascota'], path: '/dashboard/pet-gallery' },
+  ...(PET_FEATURE_ENABLED
+    ? [{ needles: ['mascota', 'pet gallery', 'galeria mascota'], path: '/dashboard/pet-gallery' }]
+    : []),
   { needles: ['descubrir', 'inicio', 'home', 'principal'], path: '/dashboard' },
 ]
 
@@ -28,7 +31,7 @@ const BUILTIN_EN: Array<{ needles: string[]; path: string }> = [
   { needles: ['routes', 'my routes'], path: '/dashboard/routes' },
   { needles: ['ranking', 'leaderboard'], path: '/dashboard/ranking' },
   { needles: ['notifications', 'alerts'], path: '/dashboard/notifications' },
-  { needles: ['pet', 'pet gallery'], path: '/dashboard/pet-gallery' },
+  ...(PET_FEATURE_ENABLED ? [{ needles: ['pet', 'pet gallery'], path: '/dashboard/pet-gallery' }] : []),
   { needles: ['discover', 'home', 'main'], path: '/dashboard' },
 ]
 

@@ -1,6 +1,8 @@
 /**
  * Rutas de dashboard permitidas por voz (anti open-redirect / path traversal).
  */
+import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
+
 const EXACT = new Set<string>([
   '/dashboard',
   '/dashboard/activity',
@@ -8,7 +10,7 @@ const EXACT = new Set<string>([
   '/dashboard/profile',
   '/dashboard/ranking',
   '/dashboard/notifications',
-  '/dashboard/pet-gallery',
+  ...(PET_FEATURE_ENABLED ? ['/dashboard/pet-gallery'] : []),
 ])
 
 export function normalizeNavPath(path: string): string {

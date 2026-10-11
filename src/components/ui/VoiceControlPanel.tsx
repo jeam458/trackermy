@@ -1,11 +1,14 @@
 'use client'
 
 import { Volume2, BookmarkPlus } from 'lucide-react'
+import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
+import { isReplayCoachTtsRoute } from '@/lib/dashboard/discoverCoachPaths'
 
 /** Subconjunto del retorno de `useDashboardVoiceCoach` usado en UI. */
 export type VoiceCoachUi = {
   hidden: boolean
+  ttsHidden: boolean
   supported: boolean
   listening: boolean
   toggleListen: () => void
@@ -49,7 +52,9 @@ const iconBtnHeader =
  * Sin micrófono ni toggle de aprendizaje en UI: aprendizaje queda activo por defecto en el hook.
  */
 export function VoiceControlPanel({ voiceCoach, density = 'default' }: VoiceControlPanelProps) {
-  if (voiceCoach.hidden) return null
+  const pathname = usePathname()
+  // El parlante solo existe en replay modo coach, nunca en Descubrir/Actividad/Rutas/Perfil.
+  if (!isReplayCoachTtsRoute(pathname) || voiceCoach.ttsHidden === true) return null
 
   const iconBtn = density === 'header' ? iconBtnHeader : iconBtnDefault
   const iconClass = density === 'header' ? 'h-3.5 w-3.5' : 'h-4 w-4'

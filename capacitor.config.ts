@@ -27,9 +27,10 @@ const server: CapacitorConfig['server'] | undefined =
 
 const config: CapacitorConfig = {
   appId: 'com.dhtracker.app',
-  appName: 'GuardDh',
+  appName: 'BLU3',
   webDir: isBundled ? 'out' : 'www',
   android: {
+    useLegacyBridge: true,
     buildOptions: {
       keystorePath: '',
       keystorePassword: '',
@@ -44,7 +45,7 @@ const config: CapacitorConfig = {
       desiredAccuracy: "HIGH",
       stationaryRadius: 50,
       distanceFilter: 10,
-      notificationTitle: "GuardDh",
+      notificationTitle: "BLU3",
       notificationText: "Registrando ruta GPS en segundo plano",
       debug: false,
       interval: 10000,
