@@ -108,3 +108,21 @@ export const ROUTE_ATTEMPT_ALONG_MISALIGN_MIN_SPEED_MPS = 2.5
 
 /** Fixes seguidos mal alineados con el vector de pista antes de sumar off-route. */
 export const ROUTE_ATTEMPT_ALONG_MISALIGN_CONSECUTIVE_FIXES = 5
+
+/**
+ * Puntos de control intermedios en rutas publicadas (entre partida y meta).
+ * Se generan a fracciones iguales del arco (p. ej. 4 → 20/40/60/80 %).
+ */
+export const ROUTE_CHECKPOINT_INTERMEDIATE_COUNT = 4
+
+/** Radio base para marcar un CP como cruzado (se amplía con accuracy GPS). */
+export const ROUTE_CHECKPOINT_RADIUS_M = 22
+
+/** Tope del radio de CP con GPS malo. */
+export const ROUTE_CHECKPOINT_RADIUS_MAX_M = 45
+
+/**
+ * Fracción mínima de CPs intermedios cruzados (en orden) para permitir auto-meta.
+ * Evita ranking con teletransporte cerca del final.
+ */
+export const ROUTE_CHECKPOINT_MIN_FRACTION_FOR_FINISH = 0.75

@@ -45,6 +45,11 @@ import {
   ROUTE_ATTEMPT_MIN_COVERAGE_FOR_FINISH,
   ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH,
 } from '@/lib/routeAttemptConstants'
+import {
+  createRouteCheckpointTracker,
+  type RouteCheckpointLiveStatus,
+  type RouteCheckpointTracker,
+} from '@/lib/routeCheckpoints'
 import { createDistanceSmoother } from '@/lib/distanceToStartSmooth'
 import {
   createFallDetectorState,
@@ -97,6 +102,7 @@ export function useGPSRecorder(
   const [maxSessionSpeedMps, setMaxSessionSpeedMps] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [awaitingStartGate, setAwaitingStartGate] = useState(false)
+  const [checkpointStatus, setCheckpointStatus] = useState<RouteCheckpointLiveStatus | null>(null)
   const [routeAttemptOffRoute, setRouteAttemptOffRoute] = useState(false)
   const [distanceMetersToStart, setDistanceMetersToStart] = useState<number | null>(null)
   const [distanceMetersToEnd, setDistanceMetersToEnd] = useState<number | null>(null)
@@ -154,6 +160,9 @@ export function useGPSRecorder(
   const routeGateSegmentsRef = useRef<HmmSegment[]>([])
   const liveHmmBufferRef = useRef<Array<{ latitude: number; longitude: number }>>([])
   const offRouteTrackerRef = useRef<RideRouteVectorTracker | null>(null)
+  const checkpointTrackerRef = useRef<RouteCheckpointTracker | null>(null)
+  const onCheckpointCrossedRef = useRef(opts.onCheckpointCrossed)
+  onCheckpointCrossedRef.current = opts.onCheckpointCrossed
   const offRouteAbortTriggeredRef = useRef(false)
   const startGateCrossedRef = useRef(false)
   const recordingPauseIntervalsRef = useRef<RecordingPauseInterval[]>([])
@@ -187,11 +196,15 @@ export function useGPSRecorder(
       offRouteTrackerRef.current = createRideRouteVectorTracker(norm, {
         baseOffRouteM: g.maxOffRouteM,
       })
+      checkpointTrackerRef.current = createRouteCheckpointTracker(norm)
+      setCheckpointStatus(checkpointTrackerRef.current?.getStatus() ?? null)
     } else {
       routeGatePathRef.current = []
       routeGateCumRef.current = []
       routeGateSegmentsRef.current = []
       offRouteTrackerRef.current = null
+      checkpointTrackerRef.current = null
+      setCheckpointStatus(null)
     }
     liveHmmBufferRef.current = []
   }, [opts.routeAttemptGates])
@@ -652,17 +665,36 @@ export function useGPSRecorder(
 
         const coverage01 = offRouteTrackerRef.current?.getCoverage01() ?? 0
 
+        const speedNow =
+          outPoint.speed ??
+          lastSegmentSpeedMpsRef.current ??
+          null
+
+        const cpTracker = checkpointTrackerRef.current
+        if (cpTracker) {
+          const cpHit = cpTracker.push({
+            latitude,
+            longitude,
+            accuracyM: accuracy,
+            speedMps: speedNow,
+            startGateCrossed: startGateCrossedRef.current,
+          })
+          setCheckpointStatus(cpHit.status)
+          if (cpHit.justCrossed) {
+            onCheckpointCrossedRef.current?.({
+              label: cpHit.justCrossed.label,
+              tipEs: cpHit.status.tipEs,
+              status: cpHit.status,
+            })
+          }
+        }
+
         const finishRadius = effectiveGateRadiusM(accuracy, gActive.startEndRadiusM)
         // Cruce con distancia suavizada: menos falsos positivos por spike GPS.
         const enteredFinish =
           prevD != null &&
           prevD > finishRadius &&
           dEnd <= finishRadius
-
-        const speedNow =
-          outPoint.speed ??
-          lastSegmentSpeedMpsRef.current ??
-          null
 
         const predictiveFinish = shouldPredictiveFinishAuto({
           distanceToEndM: dEnd,
@@ -674,11 +706,14 @@ export function useGPSRecorder(
 
         const routeCoveredEnough =
           coverage01 >= ROUTE_ATTEMPT_MIN_COVERAGE_FOR_FINISH
+        const checkpointsOk =
+          !cpTracker || cpTracker.hasMinCheckpointsForFinish()
 
         if (
           (enteredFinish || predictiveFinish) &&
           pathProgress >= ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH &&
-          routeCoveredEnough
+          routeCoveredEnough &&
+          checkpointsOk
         ) {
           finishAutoStopDoneRef.current = true
           setLastStopReason('finish_auto')
@@ -861,6 +896,8 @@ export function useGPSRecorder(
       setRouteAttemptOffRoute(false)
       setStartGateCrossed(false)
       offRouteTrackerRef.current?.reset()
+      checkpointTrackerRef.current?.reset()
+      setCheckpointStatus(checkpointTrackerRef.current?.getStatus() ?? null)
       offRouteAbortTriggeredRef.current = false
       prevStartGateSampleRef.current = null
       setDistanceMetersToStart(null)
@@ -1132,6 +1169,8 @@ export function useGPSRecorder(
     liveKalmanRef.current.reset()
     liveHmmBufferRef.current = []
     offRouteTrackerRef.current?.reset()
+    checkpointTrackerRef.current?.reset()
+    setCheckpointStatus(checkpointTrackerRef.current?.getStatus() ?? null)
     offRouteAbortTriggeredRef.current = false
     startGateCrossedRef.current = false
     setRecordingPauseIntervals([])
@@ -1299,6 +1338,7 @@ export function useGPSRecorder(
     recordingPauseIntervals,
     lastStopReason,
     recordedDistanceM,
+    checkpointStatus,
     startRecording,
     stopRecording,
     pauseRecording,

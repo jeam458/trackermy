@@ -2,6 +2,7 @@ import type { LiveRideSnapshot } from '@/lib/liveRide/liveRideJournal'
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
 import type { MapPathNode } from '@/lib/pathMapMatch'
 import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
+import type { RouteCheckpointLiveStatus } from '@/lib/routeCheckpoints'
 
 export type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
 
@@ -63,6 +64,12 @@ export interface RecordingOptions {
   onOffRouteAbort?: () => void
   /** Auto-cancelación: colapso de velocidad interpretado como caída. */
   onFallAbort?: () => void
+  /** Cruce de punto de control intermedio (ruta publicada). */
+  onCheckpointCrossed?: (info: {
+    label: string
+    tipEs: string | null
+    status: RouteCheckpointLiveStatus
+  }) => void
 }
 
 export interface RecordingState {
@@ -88,6 +95,8 @@ export interface RecordingState {
   lastStopReason: RecordingStopReason | null
   /** Distancia del trazado completo (la base local), no solo la vista del mapa. */
   recordedDistanceM: number
+  /** Progreso por puntos de control (solo rutas publicadas). */
+  checkpointStatus: RouteCheckpointLiveStatus | null
 }
 
 export type RecordingStopReason =

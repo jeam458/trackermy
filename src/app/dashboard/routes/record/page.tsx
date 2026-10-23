@@ -472,6 +472,7 @@ export default function RecordRoutePage() {
     recordingPauseIntervals,
     lastStopReason,
     recordedDistanceM,
+    checkpointStatus,
     startRecording,
     stopRecording,
     pauseRecording,
@@ -501,6 +502,13 @@ export default function RecordRoutePage() {
         'Fuera de ruta',
         'Te alejaste de la ruta trazada. La bajada se cancelará automáticamente.',
         { duration: 9000 }
+      )
+    },
+    onCheckpointCrossed: ({ label, tipEs }) => {
+      toast.success(
+        label,
+        tipEs ?? 'Control del trazado marcado. Sigue la línea.',
+        { duration: 5500 }
       )
     },
   })
@@ -2475,6 +2483,7 @@ export default function RecordRoutePage() {
           startEndRadiusM={ROUTE_ATTEMPT_START_END_RADIUS_M}
           maxOffRouteM={ROUTE_ATTEMPT_MAX_OFF_ROUTE_M}
           gpsAccuracyM={currentAccuracy}
+          checkpointStatus={checkpointStatus}
         />
 
         <div className="relative min-h-0 w-full flex-1">
