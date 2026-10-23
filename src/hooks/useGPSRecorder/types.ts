@@ -1,3 +1,4 @@
+import type { LiveRideSnapshot } from '@/lib/liveRide/liveRideJournal'
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
 import type { MapPathNode } from '@/lib/pathMapMatch'
 import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
@@ -85,6 +86,8 @@ export interface RecordingState {
   recordingPauseIntervals: RecordingPauseInterval[]
   /** Motivo del último stop (manual, meta, fuera de ruta). */
   lastStopReason: RecordingStopReason | null
+  /** Distancia del trazado completo (la base local), no solo la vista del mapa. */
+  recordedDistanceM: number
 }
 
 export type RecordingStopReason =
@@ -107,4 +110,8 @@ export interface UseGPSRecorderReturn extends RecordingState {
   resumeRecording: () => void
   clearRecording: () => void
   exportPoints: () => MapPoint[]
+  /** Sigue una bajada que ya está en la base local (tras bloquear o cerrar la app). */
+  adoptLiveRide: (snapshot: LiveRideSnapshot) => void
+  /** El aviso de bajada en curso no correspondía a una sesión válida. */
+  abandonLiveResume: () => void
 }

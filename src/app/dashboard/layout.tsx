@@ -11,6 +11,7 @@ import { DashboardSidebar } from './components/DashboardSidebar'
 import { DashboardPageChromeProvider } from '@/lib/dashboard/DashboardPageChromeContext'
 import { Suspense } from 'react'
 import { DashboardHardwareBack } from './components/DashboardHardwareBack'
+import { LiveRideResume } from './components/LiveRideResume'
 
 export default function DashboardLayout({
   children,
@@ -26,6 +27,7 @@ export default function DashboardLayout({
             <DashboardAmbientBackground />
             <DashboardRiderCoreLazy />
             <SyncManagerInit />
+            <LiveRideResume />
             <main className="flex-1 flex flex-col min-h-0 relative z-[1]">
               <DashboardPageTransition>
                 <DashboardMainScrollPadding>{children}</DashboardMainScrollPadding>

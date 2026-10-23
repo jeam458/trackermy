@@ -195,9 +195,96 @@ export async function uploadStoredFreeRide(session: OfflineSession, userId: stri
   }
 }
 
+function lightValidateFreeRide(points: MapPoint[], pathLengthKm: number): void {
+  if (points.length < 2) {
+    throw new Error('Se requieren al menos 2 puntos')
+  }
+  const first = points[0]!
+  const last = points[points.length - 1]!
+  if (
+    !Number.isFinite(first.latitude) ||
+    !Number.isFinite(first.longitude) ||
+    !Number.isFinite(last.latitude) ||
+    !Number.isFinite(last.longitude)
+  ) {
+    throw new Error('El trazo GPS no es válido')
+  }
+  if (pathLengthKm > 0 && pathLengthKm * 1000 < 8) {
+    throw new Error('La ruta es demasiado corta')
+  }
+}
+
+async function tryUploadFreeRideSession(
+  localSessionId: string,
+  userId: string,
+  routeName: string
+): Promise<SavePrivateFreeRideResult> {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  if (offline || !tryClaimSyncSession(localSessionId)) {
+    return {
+      routeId: localSessionId,
+      routeName,
+      pendingSync: true,
+      localSessionId,
+    }
+  }
+
+  try {
+    const session = await indexedDBService.getSession(localSessionId)
+    if (!session) {
+      return {
+        routeId: localSessionId,
+        routeName,
+        pendingSync: true,
+        localSessionId,
+      }
+    }
+    // La subida (filtros GPS, createRoute) es pesada: tope corto para no tumbar el WebView.
+    const uploaded = await withTimeout(uploadStoredFreeRide(session, userId), 10_000)
+    return {
+      ...uploaded,
+      pendingSync: false,
+      localSessionId,
+    }
+  } catch (err) {
+    console.warn('Ruta libre queda en el teléfono hasta que haya señal', err)
+    return {
+      routeId: localSessionId,
+      routeName,
+      pendingSync: true,
+      localSessionId,
+    }
+  } finally {
+    releaseSyncSession(localSessionId)
+  }
+}
+
+/** Confirma una sesión free-ride ya sellada en IndexedDB (sin releer todo el trazo). */
+export async function confirmSealedFreeRide(input: {
+  localSessionId: string
+  userId: string
+  routeName: string
+}): Promise<SavePrivateFreeRideResult> {
+  const count = await indexedDBService.getSessionPointsCount(input.localSessionId)
+  if (count < 2) {
+    throw new Error('Se requieren al menos 2 puntos')
+  }
+  // Bajadas largas: confirmar en el teléfono y subir después (SyncManager).
+  if (count > 900) {
+    return {
+      routeId: input.localSessionId,
+      routeName: input.routeName,
+      pendingSync: true,
+      localSessionId: input.localSessionId,
+    }
+  }
+  return tryUploadFreeRideSession(input.localSessionId, input.userId, input.routeName)
+}
+
 /**
  * Ruta libre privada. El trazo se escribe en el teléfono antes de hablar con Supabase.
  * Si no hay señal, queda pendiente y se sube cuando vuelva la conexión.
+ * No reprocesa el GPS en el hilo de la UI: eso se hace al subir.
  */
 export async function savePrivateFreeRide(
   input: SavePrivateFreeRideInput
@@ -221,6 +308,8 @@ export async function savePrivateFreeRide(
       ? `Recorrido libre (no completó «${sourceRouteName}»). Solo en tu actividad.`
       : 'Recorrido libre. Solo visible en tu actividad.')
 
+  lightValidateFreeRide(exportedPoints, pathLengthKm)
+
   const localSessionId = await persistFreeRideLocally({
     userId,
     routeName: resolvedRouteName,
@@ -230,35 +319,7 @@ export async function savePrivateFreeRide(
     points: exportedPoints,
   })
 
-  const processingService = new GPSTrackProcessingService({
-    ...DEFAULT_GPS_FILTER_CONFIG,
-    skipKalmanInPostprocess: true,
-  })
-  const processed = processingService.processTrack(
-    exportedPoints.map((p) => ({
-      latitude: p.latitude,
-      longitude: p.longitude,
-      altitude: p.altitude,
-      accuracy: p.accuracy,
-      timestamp: p.timestamp ?? new Date(),
-    }))
-  )
-  const validation = processingService.validateRoute(
-    [exportedPoints[0]!.latitude, exportedPoints[0]!.longitude],
-    [
-      exportedPoints[exportedPoints.length - 1]!.latitude,
-      exportedPoints[exportedPoints.length - 1]!.longitude,
-    ],
-    processed.points,
-    { recordedPathKm: pathLengthKm }
-  )
-  if (!validation.valid) {
-    await indexedDBService.deleteSession(localSessionId).catch(() => {})
-    throw new Error(validation.errors.join(', '))
-  }
-
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-  if (offline || !tryClaimSyncSession(localSessionId)) {
+  if (exportedPoints.length > 900) {
     return {
       routeId: localSessionId,
       routeName: resolvedRouteName,
@@ -267,31 +328,5 @@ export async function savePrivateFreeRide(
     }
   }
 
-  try {
-    const session = await indexedDBService.getSession(localSessionId)
-    if (!session) {
-      return {
-        routeId: localSessionId,
-        routeName: resolvedRouteName,
-        pendingSync: true,
-        localSessionId,
-      }
-    }
-    const uploaded = await withTimeout(uploadStoredFreeRide(session, userId), 15_000)
-    return {
-      ...uploaded,
-      pendingSync: false,
-      localSessionId,
-    }
-  } catch (err) {
-    console.warn('Ruta libre queda en el teléfono hasta que haya señal', err)
-    return {
-      routeId: localSessionId,
-      routeName: resolvedRouteName,
-      pendingSync: true,
-      localSessionId,
-    }
-  } finally {
-    releaseSyncSession(localSessionId)
-  }
+  return tryUploadFreeRideSession(localSessionId, userId, resolvedRouteName)
 }

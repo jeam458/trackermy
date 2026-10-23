@@ -65,6 +65,15 @@ import { effectiveGateRadiusM } from '@/lib/routeAttemptValidation'
 import type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig, RecordingStopReason, RecordingPauseInterval } from './types'
 import { DEFAULT_OPTIONS } from './defaults'
 import { calculateSpeed, mergeClosingFix } from './utils'
+import { decimateTrackForDisplay } from '@/lib/liveRide/decimateTrack'
+import { liveRideJournal, peekLiveRide, type LiveRideSnapshot } from '@/lib/liveRide/liveRideJournal'
+import {
+  bindLiveGpsIngest,
+  ensureLiveGps,
+  getLiveGpsService,
+  liveGpsIsRunning,
+  stopLiveGps,
+} from '@/lib/liveRide/liveGpsKeepAlive'
 export { formatTime, formatRideDuration, formatDistance, formatSpeed } from './utils'
 export type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig, RecordingStopReason } from './types'
 
@@ -80,6 +89,7 @@ export function useGPSRecorder(
   const [isRecording, setIsRecording] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [points, setPoints] = useState<MapPoint[]>([])
+  const [recordedDistanceM, setRecordedDistanceM] = useState(0)
   const [startTime, setStartTime] = useState<Date | null>(null)
   const [elapsedTime, setElapsedTime] = useState(0)
   const [currentAccuracy, setCurrentAccuracy] = useState<number | null>(null)
@@ -114,6 +124,7 @@ export function useGPSRecorder(
   const pointsRef = useRef<MapPoint[]>([])
   const nativeGpsRef = useRef<GPSTrackingService | null>(null)
   const isRecordingRef = useRef(false)
+  const recordedDistanceMRef = useRef(0)
   const isPausedRef = useRef(false)
   const stoppingRef = useRef(false)
 
@@ -197,9 +208,26 @@ export function useGPSRecorder(
   useEffect(() => {
     recordingPauseIntervalsRef.current = recordingPauseIntervals
   }, [recordingPauseIntervals])
-  useEffect(() => {
-    pointsRef.current = points
-  }, [points])
+  const commitAcceptedPoint = useCallback((point: MapPoint) => {
+    const last = lastPointRef.current
+    if (last) {
+      recordedDistanceMRef.current += haversineMeters(
+        last.latitude,
+        last.longitude,
+        point.latitude,
+        point.longitude
+      )
+      setRecordedDistanceM(recordedDistanceMRef.current)
+    }
+    const buf = pointsRef.current
+    buf.push(point)
+    if (buf.length > 420) {
+      pointsRef.current = decimateTrackForDisplay(buf, 280)
+    }
+    setPoints(pointsRef.current.slice())
+    lastPointRef.current = point
+    liveRideJournal.append(point)
+  }, [])
 
   useEffect(() => {
     const p = opts.mapMatchPath
@@ -304,7 +332,8 @@ export function useGPSRecorder(
       timestamp: Date,
       deviceSpeedMps: number | null | undefined = undefined
     ) => {
-      if (!isRecordingRef.current || isPausedRef.current || stoppingRef.current) return
+      if (stoppingRef.current || isPausedRef.current) return
+      if (!isRecordingRef.current && !liveRideJournal.isActive()) return
 
       const gates = routeGatesRef.current
       if (gates && awaitingStartGateRef.current) {
@@ -593,8 +622,7 @@ export function useGPSRecorder(
       lastSegmentSpeedMpsRef.current = nextSegment.lastSegmentSpeedMps
       lastSegmentBearingRef.current = nextSegment.lastSegmentBearingDeg
 
-      setPoints((prev) => [...prev, outPoint])
-      lastPointRef.current = outPoint
+      commitAcceptedPoint(outPoint)
 
       const gActive = routeGatesRef.current
       if (!gActive) {
@@ -690,6 +718,7 @@ export function useGPSRecorder(
       opts.liveKalmanEnabled,
       opts.onFallAbort,
       startElapseTimer,
+      commitAcceptedPoint,
     ]
   )
 
@@ -745,9 +774,9 @@ export function useGPSRecorder(
         p.longitude
       )
     }
-    setPoints((prev) => [...prev, p])
-    lastPointRef.current = p
+    commitAcceptedPoint(p)
   }, [
+    commitAcceptedPoint,
     opts.mapMatchGapTriggerMs,
     opts.mapMatchGapMaxDurationMs,
     opts.mapMatchInferredMaxSpeedMps,
@@ -851,6 +880,8 @@ export function useGPSRecorder(
     setElapsedTime(0)
     setPoints([])
     pointsRef.current = []
+    recordedDistanceMRef.current = 0
+    setRecordedDistanceM(0)
     lastPointRef.current = null
     lastRawAcceptedRef.current = null
     liveKalmanRef.current.reset()
@@ -874,24 +905,10 @@ export function useGPSRecorder(
     setStartGateCrossed(false)
 
     if (Capacitor.isNativePlatform()) {
-      if (!nativeGpsRef.current) nativeGpsRef.current = new GPSTrackingService()
+      bindLiveGpsIngest(ingestPosition)
       void (async () => {
-        const ok = await nativeGpsRef.current!.startSession(
-          (reading) => {
-            ingestPosition(
-              reading.latitude,
-              reading.longitude,
-              reading.altitude,
-              reading.accuracy,
-              reading.timestamp,
-              reading.speed
-            )
-          },
-          (msg) => setError(msg),
-          true,
-          1000,
-          15000
-        )
+        const ok = await ensureLiveGps((msg) => setError(msg))
+        nativeGpsRef.current = getLiveGpsService()
         if (!ok) {
           setIsRecording(false)
           setStartTime(null)
@@ -940,7 +957,8 @@ export function useGPSRecorder(
         navigator.geolocation.clearWatch(watchIdRef.current)
         watchIdRef.current = null
       }
-      nativeGpsRef.current?.stopSession()
+      stopLiveGps()
+      nativeGpsRef.current = null
       if (timerRef.current !== null) {
         clearInterval(timerRef.current)
         timerRef.current = null
@@ -979,47 +997,44 @@ export function useGPSRecorder(
         return nextTiming
       }
 
-      if (!flushLastFix) {
-        setIsRecording(false)
-        stoppingRef.current = false
-        setAwaitingStartGate(false)
-        awaitingStartGateRef.current = false
-        const out = pointsRef.current
-        let timing = routeAttemptGateTimingRef.current
-        if (!skipRouteAttemptValidation && out.length > 0) {
-          timing = applyFinishGateTiming(out)
+      const deliverStopped = async (fallback: MapPoint[]) => {
+        let full = fallback
+        try {
+          await liveRideJournal.flush()
+          const stored = await liveRideJournal.readMapPoints()
+          if (stored.length >= 2) full = stored
+        } catch (err) {
+          console.warn('No se pudo leer la bajada local', err)
         }
-        const delivered = [...out]
-        if (!skipRouteAttemptValidation && delivered.length > 0) {
-          opts.onRecordingStopped?.(delivered, { gateTiming: timing })
-        }
-        return Promise.resolve(delivered)
-      }
-
-      return fetchOneShotFix().then((fix) => {
-        const base = pointsRef.current
-        const next = mergeClosingFix(base, fix)
-        if (next.length > 0) {
-          lastPointRef.current = next[next.length - 1]
-        }
-        setPoints(next)
-        pointsRef.current = next
         setIsRecording(false)
         setIsPaused(false)
         stoppingRef.current = false
         setAwaitingStartGate(false)
         awaitingStartGateRef.current = false
         let timing = routeAttemptGateTimingRef.current
-        if (!skipRouteAttemptValidation && next.length > 0) {
-          timing = applyFinishGateTiming(next)
+        if (!skipRouteAttemptValidation && full.length > 0) {
+          timing = applyFinishGateTiming(full)
         }
-        if (!skipRouteAttemptValidation && next.length > 0) {
-          opts.onRecordingStopped?.(next, { gateTiming: timing })
+        if (!skipRouteAttemptValidation && full.length > 0) {
+          opts.onRecordingStopped?.(full, { gateTiming: timing })
         }
-        return next
+        return full
+      }
+
+      if (!flushLastFix) {
+        return deliverStopped(pointsRef.current.slice())
+      }
+
+      return fetchOneShotFix().then((fix) => {
+        const base = pointsRef.current
+        const next = mergeClosingFix(base, fix)
+        if (next.length > base.length) {
+          commitAcceptedPoint(next[next.length - 1]!)
+        }
+        return deliverStopped(next)
       })
     },
-    [fetchOneShotFix, mergeClosingFix, opts.onRecordingStopped]
+    [fetchOneShotFix, mergeClosingFix, opts.onRecordingStopped, commitAcceptedPoint]
   )
 
   useEffect(() => {
@@ -1088,8 +1103,13 @@ export function useGPSRecorder(
 
   // Limpiar grabación
   const clearRecording = useCallback(() => {
+    liveRideJournal.discard()
+    stopLiveGps()
+    nativeGpsRef.current = null
     setPoints([])
     pointsRef.current = []
+    recordedDistanceMRef.current = 0
+    setRecordedDistanceM(0)
     setElapsedTime(0)
     setStartTime(null)
     setAwaitingStartGate(false)
@@ -1127,7 +1147,55 @@ export function useGPSRecorder(
     setMaxSessionSpeedMps(null)
   }, [])
 
-  // Exportar puntos
+  const adoptLiveRide = useCallback(
+    (snapshot: LiveRideSnapshot) => {
+      const openPause = snapshot.pauses.some((p) => p.endedAtMs == null)
+      pointsRef.current = snapshot.display.slice()
+      setPoints(snapshot.display)
+      recordedDistanceMRef.current = snapshot.distanceM
+      setRecordedDistanceM(snapshot.distanceM)
+      lastPointRef.current = snapshot.display[snapshot.display.length - 1] ?? null
+      setIsRecording(true)
+      isRecordingRef.current = true
+      setIsPaused(openPause)
+      isPausedRef.current = openPause
+      stoppingRef.current = false
+      setAwaitingStartGate(snapshot.awaitingStartGate)
+      awaitingStartGateRef.current = snapshot.awaitingStartGate
+      setStartGateCrossed(snapshot.startGateCrossed)
+      startGateCrossedRef.current = snapshot.startGateCrossed
+      setRouteAttemptOffRoute(snapshot.offRoute)
+      routeAttemptGateTimingRef.current = snapshot.gateTiming
+      setRouteAttemptGateTiming(snapshot.gateTiming)
+      recordingPauseIntervalsRef.current = snapshot.pauses
+      setRecordingPauseIntervals(snapshot.pauses)
+      recordingArmedWallMsRef.current = snapshot.startedAtMs
+      elapsedWallDisplayRef.current = snapshot.elapsedSec
+      elapsedAnchorEpochMsRef.current = openPause ? null : Date.now() - snapshot.elapsedSec * 1000
+      setElapsedTime(snapshot.elapsedSec)
+      setStartTime(new Date(snapshot.startedAtMs))
+      if (!openPause && !snapshot.awaitingStartGate) startElapseTimer()
+      if (Capacitor.isNativePlatform()) {
+        bindLiveGpsIngest(ingestPosition)
+        void ensureLiveGps((msg) => setError(msg)).then(() => {
+          nativeGpsRef.current = getLiveGpsService()
+        })
+      }
+    },
+    [ingestPosition, startElapseTimer]
+  )
+
+  const abandonLiveResume = useCallback(() => {
+    liveRideJournal.discard()
+    stopLiveGps()
+    nativeGpsRef.current = null
+    setIsRecording(false)
+    isRecordingRef.current = false
+    setPoints([])
+    pointsRef.current = []
+  }, [])
+
+  // Exportar puntos (vista del mapa). El guardado lee la base local.
   const exportPoints = useCallback(() => {
     return points
   }, [points])
@@ -1156,28 +1224,56 @@ export function useGPSRecorder(
       }
     }
 
-    document.addEventListener('visibilitychange', syncOnForeground)
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') void liveRideJournal.flush()
+      syncOnForeground()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     let removeAppResume: (() => void) | undefined
+    let removeAppPause: (() => void) | undefined
     if (Capacitor.isNativePlatform()) {
       void App.addListener('resume', syncOnForeground).then((h) => {
         removeAppResume = () => {
           void h.remove()
         }
       })
+      void App.addListener('pause', () => {
+        void liveRideJournal.flush()
+      }).then((h) => {
+        removeAppPause = () => {
+          void h.remove()
+        }
+      })
     }
 
     return () => {
-      document.removeEventListener('visibilitychange', syncOnForeground)
+      document.removeEventListener('visibilitychange', onVisibility)
       removeAppResume?.()
+      removeAppPause?.()
     }
   }, [applyElapsedFromWallClock, fetchOneShotFix, ingestPosition])
 
   useEffect(() => {
+    if (!isRecording && !liveRideJournal.isActive()) return
+    bindLiveGpsIngest(ingestPosition)
+    if (!Capacitor.isNativePlatform()) return
+    if (!liveGpsIsRunning()) {
+      void ensureLiveGps((msg) => setError(msg)).then(() => {
+        nativeGpsRef.current = getLiveGpsService()
+      })
+      return
+    }
+    nativeGpsRef.current = getLiveGpsService()
+  }, [ingestPosition, isRecording])
+
+  useEffect(() => {
     return () => {
+      if (liveRideJournal.isActive() || peekLiveRide()) return
       if (watchIdRef.current !== null) {
         navigator.geolocation.clearWatch(watchIdRef.current)
       }
-      nativeGpsRef.current?.stopSession()
+      stopLiveGps()
+      nativeGpsRef.current = null
       if (timerRef.current !== null) {
         clearInterval(timerRef.current)
       }
@@ -1202,12 +1298,15 @@ export function useGPSRecorder(
     startGateCrossed,
     recordingPauseIntervals,
     lastStopReason,
+    recordedDistanceM,
     startRecording,
     stopRecording,
     pauseRecording,
     resumeRecording,
     clearRecording,
     exportPoints,
+    adoptLiveRide,
+    abandonLiveResume,
   }
 }
 

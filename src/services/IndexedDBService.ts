@@ -364,6 +364,40 @@ class IndexedDBService {
     })
   }
 
+  /** Solo extremos y conteo: no materializa el trazo completo en un array. */
+  async getSessionEndpoints(
+    sessionId: string
+  ): Promise<{ first: OfflineTrackPoint; last: OfflineTrackPoint; count: number } | null> {
+    const db = await this.init()
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_POINTS, 'readonly')
+      const store = transaction.objectStore(STORE_POINTS)
+      const index = store.index('sessionId')
+      const request = index.openCursor(IDBKeyRange.only(sessionId))
+      let first: OfflineTrackPoint | null = null
+      let last: OfflineTrackPoint | null = null
+      let count = 0
+
+      request.onsuccess = () => {
+        const cursor = request.result as IDBCursorWithValue | null
+        if (!cursor) {
+          if (!first || !last || count < 2) {
+            resolve(null)
+            return
+          }
+          resolve({ first, last, count })
+          return
+        }
+        const point = cursor.value as OfflineTrackPoint
+        if (!first || point.orderIndex < first.orderIndex) first = point
+        if (!last || point.orderIndex > last.orderIndex) last = point
+        count += 1
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+    })
+  }
+
   // ==================== ESTADÍSTICAS ====================
 
   // Obtener estadísticas de almacenamiento

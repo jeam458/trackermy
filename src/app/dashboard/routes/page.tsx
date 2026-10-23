@@ -39,6 +39,9 @@ import { routeViewUrl } from '@/lib/routeViewNavigation'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { fetchSampledPreviewPointsByRouteIds, thumbnailTrackPoints } from '@/lib/routeListPreviewTrack'
 import { RouteTraceThumbnail } from '@/components/routes/RouteTraceThumbnail'
+import { UnifyDuplicateRoutesModal } from '@/components/routes/UnifyDuplicateRoutesModal'
+import { groupRoutesByName } from '@/lib/routeName'
+import { toast } from '@/lib/toast'
 
 const SelectedRoutePreviewMap = dynamic(
   () =>
@@ -291,6 +294,8 @@ export default function RoutesPage() {
   const [mapPreviewRoute, setMapPreviewRoute] = useState<Route | null>(null)
   const [mapPreviewPortalReady, setMapPreviewPortalReady] = useState(false)
   const [mapPreviewLoadingRouteId, setMapPreviewLoadingRouteId] = useState<string | null>(null)
+  const [unifyGroup, setUnifyGroup] = useState<Route[] | null>(null)
+  const duplicateGroups = useMemo(() => groupRoutesByName(routes), [routes])
 
   useDashboardPageContentReady(!isLoading && !!user)
 
@@ -519,6 +524,28 @@ export default function RoutesPage() {
           </div>
         ) : (
           <>
+            {duplicateGroups.length > 0 ? (
+              <div className="mb-4 space-y-2">
+                {duplicateGroups.map((group) => (
+                  <div
+                    key={group.map((route) => route.id).join('-')}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gdh-brand-highlight/30 bg-gdh-brand/10 px-4 py-3"
+                  >
+                    <p className="text-sm text-slate-100">
+                      <span className="font-semibold">{group[0]?.name}</span> está repetida {group.length} veces.
+                      Puedes compararlas y dejar solo una.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setUnifyGroup(group)}
+                      className="rounded-lg bg-[#1E6296] px-3 py-2 text-sm font-semibold text-white"
+                    >
+                      Unificar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {routes.map((route) => (
                 <RouteCard
@@ -575,6 +602,27 @@ export default function RoutesPage() {
               )}
           </>
         )}
+        {unifyGroup ? (
+          <UnifyDuplicateRoutesModal
+            routes={unifyGroup}
+            onClose={() => setUnifyGroup(null)}
+            onUnified={(keepId, dropIds) => {
+              const kept = unifyGroup.find((route) => route.id === keepId)
+              setRoutes((prev) => {
+                const next = prev.filter((route) => !dropIds.includes(route.id))
+                if (user) rememberRoutes(user.id, next)
+                return next
+              })
+              setUnifyGroup(null)
+              toast.success(
+                'Ruta unificada',
+                kept
+                  ? `Quedó una sola «${kept.name}». Las bajadas de las copias pasaron a esa.`
+                  : 'Quedó una sola ruta con ese nombre.'
+              )
+            }}
+          />
+        ) : null}
       </main>
       )}
     </DashboardPageShell>

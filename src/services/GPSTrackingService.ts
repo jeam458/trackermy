@@ -175,8 +175,8 @@ export class GPSTrackingService {
               this.session.currentReading = reading
               this.session.readings.push(reading)
               
-              if (this.session.readings.length > 2000) {
-                this.session.readings = this.session.readings.slice(-2000)
+              if (this.session.readings.length > 40) {
+                this.session.readings = this.session.readings.slice(-40)
               }
 
               onLocationUpdate(reading)
@@ -209,9 +209,8 @@ export class GPSTrackingService {
         this.session.currentReading = reading
         this.session.readings.push(reading)
         
-        // Mantener solo últimas 2000 lecturas
-        if (this.session.readings.length > 2000) {
-          this.session.readings = this.session.readings.slice(-2000)
+        if (this.session.readings.length > 40) {
+          this.session.readings = this.session.readings.slice(-40)
         }
 
         onLocationUpdate(reading)

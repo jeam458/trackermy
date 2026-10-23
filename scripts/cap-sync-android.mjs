@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, existsSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import path from "node:path";
 
 function loadEnvLocal() {
   const p = ".env.local";
@@ -22,6 +23,26 @@ function loadEnvLocal() {
 }
 
 loadEnvLocal();
+
+function listFiles(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...listFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+/** Cursor mantiene handles de carpeta; el rename del directorio falla con EPERM. */
+function moveTreeFiles(fromDir, toDir) {
+  for (const file of listFiles(fromDir)) {
+    const rel = path.relative(fromDir, file);
+    const dest = path.join(toDir, rel);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    renameSync(file, dest);
+  }
+}
 
 const remote = process.env.CAPACITOR_REMOTE === "1";
 const serverUrl =
@@ -49,26 +70,43 @@ if (!remote) {
 
   const hadMiddleware = existsSync(mw);
   const hadApiRoutes = existsSync(apiDir);
+  let apiParkedFiles = false;
   if (hadMiddleware) renameSync(mw, mwBak);
-  if (hadApiRoutes) renameSync(apiDir, apiBak);
+  if (hadApiRoutes) {
+    try {
+      renameSync(apiDir, apiBak);
+    } catch (err) {
+      const code = err && typeof err === "object" ? err.code : "";
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw err;
+      moveTreeFiles(apiDir, apiBak);
+      apiParkedFiles = true;
+    }
+  }
   // Evita types residuales de `next dev` que apuntan a src/app/api.
   try {
     if (existsSync(".next")) rmSync(".next", { recursive: true, force: true });
   } catch {
     /* noop */
   }
+  let buildStatus = 0;
   try {
     const nb = spawnSync("npx", ["next", "build", "--webpack"], {
       stdio: "inherit",
       shell: true,
       env: { ...process.env, CAPACITOR_STATIC: "1" },
     });
-    if (nb.status !== 0) process.exit(nb.status ?? 1);
+    buildStatus = nb.status ?? 1;
   } finally {
     if (existsSync(apiBakLegacy)) renameSync(apiBakLegacy, apiDir);
-    if (hadApiRoutes && existsSync(apiBak)) renameSync(apiBak, apiDir);
+    if (apiParkedFiles && existsSync(apiBak)) {
+      moveTreeFiles(apiBak, apiDir);
+      rmSync(apiBak, { recursive: true, force: true });
+    } else if (hadApiRoutes && existsSync(apiBak)) {
+      renameSync(apiBak, apiDir);
+    }
     if (hadMiddleware && existsSync(mwBak)) renameSync(mwBak, mw);
   }
+  if (buildStatus !== 0) process.exit(buildStatus);
 }
 
 const syncEnv = { ...process.env };

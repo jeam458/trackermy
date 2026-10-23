@@ -43,11 +43,18 @@ import {
   ROUTE_ATTEMPT_START_END_RADIUS_M,
 } from '@/lib/routeAttemptConstants'
 import { isCloseEnoughToArmStart } from '@/lib/startArmProximity'
+import { resolveNearbyRouteForArm } from '@/lib/resolveNearbyRouteForArm'
 import {
   burstSmoothDistanceM,
   createDistanceSmoother,
 } from '@/lib/distanceToStartSmooth'
-import { savePrivateFreeRide } from '@/lib/saveRecordedFreeRide'
+import { liveRideJournal, peekLiveRide } from '@/lib/liveRide/liveRideJournal'
+import { routeNameTaken } from '@/lib/routeNameAvailability'
+import {
+  confirmSealedFreeRide,
+  savePrivateFreeRide,
+} from '@/lib/saveRecordedFreeRide'
+import { suggestFreeRideNameFromSource } from '@/lib/recordedRouteOutcome'
 import { savePublishedRouteAttempt } from '@/lib/savePublishedRouteAttempt'
 import { processGoProClipsAfterAttempt } from '@/services/gopro/processGoProClipsAfterAttempt'
 import { resolveGpsT0EpochMs } from '@/services/gopro/computeVideoGpsOffsetMs'
@@ -166,31 +173,24 @@ function suggestFreeRouteName(now = new Date()): string {
 }
 
 function exportedToGpsPoints(exported: MapPoint[]): GPSPoint[] {
+  const out: GPSPoint[] = new Array(exported.length)
   let lastMs = Date.now()
-  const timestamps = exported.map((p, i) => {
-    const t = p.timestamp ?? new Date(lastMs + (i === 0 ? 0 : 1000))
-    lastMs = t.getTime()
-    return t
-  })
-
-  return exported.map((p, i) => {
-    const timestamp = timestamps[i]!
+  let prevLat = 0
+  let prevLng = 0
+  let prevMs = lastMs
+  for (let i = 0; i < exported.length; i++) {
+    const p = exported[i]!
+    const timestamp = p.timestamp ?? new Date(lastMs + (i === 0 ? 0 : 1000))
+    const ms = timestamp.getTime()
+    lastMs = ms
     let speed: number | null = null
     if (i > 0) {
-      const prev = exported[i - 1]!
-      const prevTs = timestamps[i - 1]!
-      const dt = (timestamp.getTime() - prevTs.getTime()) / 1000
+      const dt = (ms - prevMs) / 1000
       if (dt > 0) {
-        const d = haversineMeters(
-          prev.latitude,
-          prev.longitude,
-          p.latitude,
-          p.longitude
-        )
-        speed = d / dt
+        speed = haversineMeters(prevLat, prevLng, p.latitude, p.longitude) / dt
       }
     }
-    return {
+    out[i] = {
       latitude: p.latitude,
       longitude: p.longitude,
       altitude: p.altitude ?? null,
@@ -198,7 +198,11 @@ function exportedToGpsPoints(exported: MapPoint[]): GPSPoint[] {
       timestamp,
       accuracy: p.accuracy,
     }
-  })
+    prevLat = p.latitude
+    prevLng = p.longitude
+    prevMs = ms
+  }
+  return out
 }
 
 type RecordPresetFromUrlProps = {
@@ -305,6 +309,8 @@ export default function RecordRoutePage() {
   const [routeName, setRouteName] = useState('')
   const [routeDescription, setRouteDescription] = useState('')
   const [createRouteModalOpen, setCreateRouteModalOpen] = useState(false)
+  const [newRouteNameError, setNewRouteNameError] = useState<string | null>(null)
+  const [checkingRouteName, setCheckingRouteName] = useState(false)
   const [entryChoiceModalOpen, setEntryChoiceModalOpen] = useState(false)
   const [squadLobbyOpen, setSquadLobbyOpen] = useState(false)
   const [goproPickerOpen, setGoproPickerOpen] = useState(false)
@@ -320,6 +326,10 @@ export default function RecordRoutePage() {
   const [useOsmTrailSnap, setUseOsmTrailSnap] = useState(false)
   const [routes, setRoutes] = useState<Route[]>([])
   const [routesLoading, setRoutesLoading] = useState(true)
+  const routesRef = useRef<Route[]>([])
+  routesRef.current = routes
+  const routesLoadingRef = useRef(routesLoading)
+  routesLoadingRef.current = routesLoading
   /** null = nueva ruta libre */
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
   /** Snapshot estable de la ruta elegida para grabar (evita perder preview si se refresca el listado). */
@@ -461,12 +471,15 @@ export default function RecordRoutePage() {
     startGateCrossed,
     recordingPauseIntervals,
     lastStopReason,
+    recordedDistanceM,
     startRecording,
     stopRecording,
     pauseRecording,
     resumeRecording,
     clearRecording,
     exportPoints,
+    adoptLiveRide,
+    abandonLiveResume,
   } = useGPSRecorder({
     recordingInterval: 1000,
     minAccuracy: 22,
@@ -534,7 +547,7 @@ export default function RecordRoutePage() {
       },
       onRemoteStartRecording: () => {
         if (isRecordingRef.current || armBusyRef.current) return
-        // Sin ruta seleccionada = ruta libre; con ruta publicada, handleStart valida proximidad.
+        // Teléfono guardado: squad → ruta del líder; si no, circuito cercano o libre.
         toast.info('GoPro REC', 'Arrancando el recorrido en PATT…', { duration: 3500 })
         void handleStartRef.current()
       },
@@ -544,6 +557,10 @@ export default function RecordRoutePage() {
   importGoProClipsRef.current = goPro.importClips
   const goProOffsetRef = useRef(goPro.getVideoGpsOffsetMs)
   goProOffsetRef.current = goPro.getVideoGpsOffsetMs
+  const goProConnectedRef = useRef(goPro.isConnected)
+  goProConnectedRef.current = goPro.isConnected
+  const goProClipCountRef = useRef(goPro.clipCount)
+  goProClipCountRef.current = goPro.clipCount
 
   // Reconectar cámara preferida al entrar a Grabar (si hay vínculo guardado).
   useEffect(() => {
@@ -597,20 +614,23 @@ export default function RecordRoutePage() {
   )
 
   const tryGoProPostSave = useCallback(
-    async (attemptId: string, finalPts: MapPoint[]) => {
+    async (attemptId?: string | null) => {
       if (!user) return []
-      const gpsT0 = resolveGpsT0EpochMs(
-        routeAttemptGateTiming,
-        recordingStartedAtRef.current,
-        finalPts
-      )
+      if (!goProConnectedRef.current && goProClipCountRef.current <= 0) return []
+      const rideSessionId = rideSessionIdRef.current
+      const gpsT0 =
+        routeAttemptGateTiming?.startCrossingEpochMs ??
+        recordingStartedAtRef.current ??
+        Date.now()
+      // Ceder un instante tras confirmar el GPS; la descarga corre aún en esta pantalla.
+      await new Promise((resolve) => window.setTimeout(resolve, 400))
       const offsetMs = goProOffsetRef.current(gpsT0)
       try {
-        squadSession.noteRideMedia(rideSessionIdRef.current, offsetMs)
+        squadSession.noteRideMedia(rideSessionId, offsetMs)
         return await processGoProClipsAfterAttempt({
           importClips: (rid, aid) => importGoProClipsRef.current(rid, aid),
-          rideSessionId: rideSessionIdRef.current,
-          attemptId,
+          rideSessionId,
+          attemptId: attemptId ?? null,
           userId: user.id,
           videoGpsOffsetMs: offsetMs,
         })
@@ -619,6 +639,43 @@ export default function RecordRoutePage() {
       }
     },
     [user, routeAttemptGateTiming, squadSession]
+  )
+
+  /** Tras guardar el recorrido: si hay GoPro, descarga el vídeo antes de salir de la pantalla. */
+  const runGoProAfterSave = useCallback(
+    async (attemptId?: string | null) => {
+      if (!goProConnectedRef.current && goProClipCountRef.current <= 0) return
+      toast.info('GoPro', 'Descargando el vídeo de la bajada…', { duration: 6000 })
+      try {
+        const goproClips = await tryGoProPostSave(attemptId)
+        if (goproClips.length === 0) {
+          toast.info(
+            'GoPro',
+            'No se encontró vídeo nuevo de esta bajada. Revisa la cámara o la galería.',
+            { duration: 7000 }
+          )
+          return
+        }
+        toast.success(
+          'Vídeo GoPro',
+          attemptId
+            ? goproClips.length === 1
+              ? 'Clip vinculado a tu bajada y copiado a la galería.'
+              : `${goproClips.length} clips descargados y vinculados.`
+            : goproClips.length === 1
+              ? 'Clip guardado en la galería. Se vinculará al subir el recorrido.'
+              : `${goproClips.length} clips en la galería. Se vincularán al subir el recorrido.`,
+          { duration: 7000 }
+        )
+      } catch {
+        toast.error(
+          'GoPro',
+          'No se pudo descargar el vídeo. El recorrido sí quedó guardado.',
+          { duration: 8000 }
+        )
+      }
+    },
+    [tryGoProPostSave]
   )
 
   useEffect(() => {
@@ -1136,6 +1193,19 @@ export default function RecordRoutePage() {
       toast.warning('Falta nombre', 'Ingresa el nombre para tu nueva ruta.')
       return
     }
+    setCheckingRouteName(true)
+    try {
+      if (await routeNameTaken(name)) {
+        setNewRouteNameError('Ese nombre ya existe. Elige otro.')
+        return
+      }
+    } catch {
+      toast.error('No se pudo comprobar el nombre', 'Revisa la conexión e inténtalo de nuevo.')
+      return
+    } finally {
+      setCheckingRouteName(false)
+    }
+    setNewRouteNameError(null)
     setRouteName(name)
     setRouteDescription(newRouteDraftDescription.trim())
     setCreateRouteModalOpen(false)
@@ -1376,8 +1446,15 @@ export default function RecordRoutePage() {
     if (armCountdown <= 1) {
       const id = window.setTimeout(() => {
         setStopGateError(null)
-        rideSessionIdRef.current = `ride-${Date.now()}`
+        const sid = `ride-${Date.now()}`
+        rideSessionIdRef.current = sid
         recordingStartedAtRef.current = Date.now()
+        liveRideJournal.discard()
+        liveRideJournal.begin({
+          sessionId: sid,
+          userId: user?.id ?? null,
+          recordingTarget: recordingTargetRef.current,
+        })
         goPro.beginRideSession()
         startRecording()
         if (squadSession.isHost && squadSession.sessionId) {
@@ -1389,30 +1466,60 @@ export default function RecordRoutePage() {
     }
     const id = window.setTimeout(() => setArmCountdown(armCountdown - 1), 900)
     return () => window.clearTimeout(id)
-  }, [armCountdown, startRecording, squadSession.isHost, squadSession.sessionId, squadSession.updateStatus, goPro.beginRideSession])
+  }, [armCountdown, startRecording, squadSession.isHost, squadSession.sessionId, squadSession.updateStatus, goPro.beginRideSession, user?.id])
 
-  // Calcular distancia total
-  const calculateDistance = () => {
-    if (points.length < 2) return 0
+  const liveResumeOnce = useRef(false)
+  const liveMetaReady = useRef(!peekLiveRide())
+  useEffect(() => {
+    if (liveResumeOnce.current) return
+    liveResumeOnce.current = true
+    if (!peekLiveRide()) return
+    void (async () => {
+      const snap = await liveRideJournal.attachExisting()
+      if (!snap) {
+        abandonLiveResume()
+        liveMetaReady.current = true
+        return
+      }
+      recordingTargetRef.current = snap.recordingTarget
+      rideSessionIdRef.current = snap.sessionId
+      recordingStartedAtRef.current = snap.startedAtMs
+      if (snap.recordingTarget !== 'new') {
+        setSelectedRouteId(snap.recordingTarget.routeId)
+      }
+      wasGpsRecordingRef.current = true
+      adoptLiveRide(snap)
+      liveMetaReady.current = true
+      toast.info(
+        'Bajada en curso',
+        'Seguimos desde lo que quedó guardado en el teléfono.',
+        { duration: 5500 }
+      )
+    })()
+  }, [abandonLiveResume, adoptLiveRide])
 
-    let total = 0
-    for (let i = 1; i < points.length; i++) {
-      const R = 6371000
-      const dLat = ((points[i].latitude - points[i - 1].latitude) * Math.PI) / 180
-      const dLng = ((points[i].longitude - points[i - 1].longitude) * Math.PI) / 180
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((points[i - 1].latitude * Math.PI) / 180) *
-          Math.cos((points[i].latitude * Math.PI) / 180) *
-          Math.sin(dLng / 2) *
-          Math.sin(dLng / 2)
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-      total += R * c
-    }
-    return total
-  }
+  useEffect(() => {
+    if (!isRecording || !liveMetaReady.current) return
+    liveRideJournal.note({
+      recordingTarget: recordingTargetRef.current,
+      startGateCrossed,
+      awaitingStartGate,
+      offRoute: routeAttemptOffRoute,
+      gateTiming: routeAttemptGateTiming,
+      pauses: recordingPauseIntervals,
+      lastStopReason,
+    })
+  }, [
+    isRecording,
+    startGateCrossed,
+    awaitingStartGate,
+    routeAttemptOffRoute,
+    routeAttemptGateTiming,
+    recordingPauseIntervals,
+    lastStopReason,
+  ])
 
-  const distanceM = calculateDistance()
+  const distanceM = recordedDistanceM
 
   // Calcular velocidad promedio
   /** Media de trayecto: distancia / tiempo (no promedio de lecturas) */
@@ -1421,9 +1528,107 @@ export default function RecordRoutePage() {
   const handleStart = async () => {
     setStartingArm(true)
     try {
-      // Ruta libre = sin selectedRouteId. No exigir proximidad.
-      if (selectedRouteId) {
-        const route = resolveRouteForDistance()
+      let activeRouteId = selectedRouteId
+      let routeForArm = resolveRouteForDistance()
+      const inSquad = squadSession.isInSquad
+      const squadRouteId = inSquad ? squadSession.lobby?.session.route_id ?? null : undefined
+      // En squad: la ruta (o libre) la define el líder. Sin UI ni detección cercana.
+      const followSquadBrief = inSquad
+
+      if (followSquadBrief) {
+        if (squadRouteId) {
+          activeRouteId = squadRouteId
+          let full =
+            routesRef.current.find((r) => r.id === squadRouteId) ??
+            (selectedRouteSnapshot?.id === squadRouteId ? selectedRouteSnapshot : null)
+          if (!full || full.trackPoints.length < 2) {
+            try {
+              const repo = new SupabaseRouteRepository()
+              const fetched = await Promise.race([
+                repo.getRouteById(squadRouteId),
+                new Promise<null>((resolve) => {
+                  window.setTimeout(() => resolve(null), 4_000)
+                }),
+              ])
+              if (fetched) full = fetched
+            } catch {
+              /* seguimos con lo que haya en memoria */
+            }
+          }
+          if (full) {
+            routeForArm = full
+            setSelectedRouteId(full.id)
+            setSelectedRouteSnapshot(full)
+            setRoutes((prev) => {
+              if (prev.some((x) => x.id === full!.id)) return prev
+              return [...prev, full!].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+            })
+            toast.success(
+              'Squad',
+              `Siguiendo «${full.name}», como definió el anfitrión.`,
+              { duration: 4500 }
+            )
+          } else {
+            setSelectedRouteId(squadRouteId)
+            routeForArm = null
+            toast.info('Squad', 'Siguiendo la ruta del anfitrión.', { duration: 4000 })
+          }
+        } else {
+          // Líder eligió ruta libre: todos graban libre, sin enganche cercano.
+          activeRouteId = null
+          routeForArm = null
+          setSelectedRouteId(null)
+          setSelectedRouteSnapshot(null)
+          toast.info('Squad', 'Ruta libre del squad. Grabando sin circuito fijo.', {
+            duration: 4500,
+          })
+        }
+      } else if (!activeRouteId) {
+        // Solo / sin squad: enganchar circuito cercano o quedar en libre.
+        try {
+          if (routesLoadingRef.current && routesRef.current.length === 0) {
+            const deadline = Date.now() + 2500
+            while (routesLoadingRef.current && routesRef.current.length === 0 && Date.now() < deadline) {
+              await new Promise((r) => window.setTimeout(r, 150))
+            }
+          }
+          const pos = await getQuickPosition()
+          setMapBootstrapPos([pos.latitude, pos.longitude])
+          setMapBootstrapAccuracy(pos.accuracy)
+          const candidates = routesRef.current
+          const hit = resolveNearbyRouteForArm({
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            accuracyM: pos.accuracy,
+            routes: candidates.map((r) => ({
+              id: r.id,
+              name: r.name,
+              startCoord: r.startCoord,
+            })),
+          })
+          if (hit) {
+            const full = candidates.find((r) => r.id === hit.id) ?? null
+            if (full) {
+              activeRouteId = full.id
+              routeForArm = full
+              setSelectedRouteId(full.id)
+              setSelectedRouteSnapshot(full)
+              setDistanceToStartM(hit.distanceM)
+              toast.success(
+                'Circuito detectado',
+                `Enganchado a «${hit.name}» (~${Math.round(hit.distanceM)} m del partidor).`,
+                { duration: 5500 }
+              )
+            }
+          }
+        } catch {
+          /* sin GPS → ruta libre */
+        }
+      }
+
+      // Ruta libre = ninguna cerca / no elegida / squad libre. No exigir proximidad.
+      if (activeRouteId) {
+        const route = routeForArm
         let distM = distanceToStartM
         let accM = mapBootstrapAccuracy
 
@@ -1461,14 +1666,23 @@ export default function RecordRoutePage() {
 
         const arm = isCloseEnoughToArmStart(distM, accM)
         if (!arm.ok) {
-          const accLabel =
-            accM != null && Number.isFinite(accM) ? ` · GPS ±${Math.round(accM)} m` : ''
-          toast.warning(
-            'Muy lejos del partidor',
-            `Acércate más (ahora ~${distM != null ? Math.round(distM) : '—'} m; zona ≤ ${Math.round(arm.armMaxM)} m${accLabel}). El cronómetro no arranca al armar: espera el cruce del partidor (~${ROUTE_ATTEMPT_START_END_RADIUS_M} m, más margen si el GPS es impreciso).`,
-            { duration: 9500 }
-          )
-          return
+          // En squad el teléfono va guardado: no bloquear. El cronómetro espera el partidor.
+          if (followSquadBrief) {
+            toast.info(
+              'Acércate al partidor',
+              `GPS activo. El tiempo oficial empieza al cruzar la salida (~${ROUTE_ATTEMPT_START_END_RADIUS_M} m).`,
+              { duration: 7000 }
+            )
+          } else {
+            const accLabel =
+              accM != null && Number.isFinite(accM) ? ` · GPS ±${Math.round(accM)} m` : ''
+            toast.warning(
+              'Muy lejos del partidor',
+              `Acércate más (ahora ~${distM != null ? Math.round(distM) : '—'} m; zona ≤ ${Math.round(arm.armMaxM)} m${accLabel}). El cronómetro no arranca al armar: espera el cruce del partidor (~${ROUTE_ATTEMPT_START_END_RADIUS_M} m, más margen si el GPS es impreciso).`,
+              { duration: 9500 }
+            )
+            return
+          }
         }
         if (accM != null && accM > 22) {
           toast.info(
@@ -1477,7 +1691,7 @@ export default function RecordRoutePage() {
             { duration: 5500 }
           )
         }
-        recordingTargetRef.current = { routeId: selectedRouteId }
+        recordingTargetRef.current = { routeId: activeRouteId }
       } else {
         recordingTargetRef.current = 'new'
       }
@@ -1610,6 +1824,7 @@ export default function RecordRoutePage() {
               'BLU3 la sube sola cuando haya señal. No se perdió.',
               { duration: 7000 }
             )
+            await runGoProAfterSave(null)
             resetAfterPersist()
             router.push('/dashboard/activity')
             return
@@ -1617,23 +1832,19 @@ export default function RecordRoutePage() {
 
           if (result.kind === 'valid_attempt_saved') {
             await linkSquadAttemptIfNeeded(result.attemptId)
-            const goproClips = await tryGoProPostSave(result.attemptId, finalPts)
-            if (goproClips.length > 0) {
-              toast.success(
-                'Vídeo GoPro',
-                goproClips.length === 1
-                  ? 'Clip vinculado a tu intento y copiado a la galería.'
-                  : `${goproClips.length} clips de esta bajada descargados y vinculados.`,
-              )
-            }
             toast.success(
               'Intento guardado',
               `Tu tiempo quedó registrado en «${result.routeName}».`,
               { duration: 6500 }
             )
+            finalPts.length = 0
+            liveRideJournal.releasePointer()
+            const attemptId = result.attemptId
+            const routeId = result.routeId
+            await runGoProAfterSave(attemptId)
             resetAfterPersist()
             router.push(
-              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(result.attemptId)}&routeId=${encodeURIComponent(result.routeId)}&from=record`
+              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
             )
             return
           }
@@ -1661,16 +1872,20 @@ export default function RecordRoutePage() {
         setSaveContext('new')
         setShowSaveModal(true)
       } catch (err) {
-        if (target !== 'new' && user) {
+        // No clonar el trazo completo aquí: en bajadas largas eso tumba el WebView.
+        if (target !== 'new' && user && finalPts.length > 0 && finalPts.length <= 400) {
           const gpsT0 = resolveGpsT0EpochMs(
             timingForSave,
             recordingStartedAtRef.current,
             finalPts
           )
+          const sample = finalPts.length <= 200
+            ? finalPts
+            : finalPts.filter((_, i) => i % 2 === 0 || i === finalPts.length - 1)
           squadSession.rememberUnsyncedRide({
             routeId: target.routeId,
             userId: user.id,
-            points: finalPts.map((point) => ({
+            points: sample.map((point) => ({
               latitude: point.latitude,
               longitude: point.longitude,
               altitude: point.altitude,
@@ -1709,7 +1924,7 @@ export default function RecordRoutePage() {
       resetAfterPersist,
       router,
       linkSquadAttemptIfNeeded,
-      tryGoProPostSave,
+      runGoProAfterSave,
       squadSession,
     ]
   )
@@ -1739,11 +1954,6 @@ export default function RecordRoutePage() {
   const handleSave = async () => {
     if (!user) return
 
-    if (points.length < 2) {
-      setSaveError('Se requieren al menos 2 puntos')
-      return
-    }
-
     const target = recordingTargetRef.current
     const isAttempt = target !== 'new'
 
@@ -1751,82 +1961,199 @@ export default function RecordRoutePage() {
     setSaveError(null)
 
     try {
-      const exportedPoints = exportPoints()
-
-      const recordedPathKm = pathLengthKmFromPoints(exportedPoints)
-
-      if (isAttempt) {
-        const routeId = target.routeId
-        const attemptResult = await savePublishedRouteAttempt({
-          routeId,
+      // Ruta libre / nueva: confirmar la sesión ya escrita en el teléfono, sin releer todo el GPS.
+      if (!isAttempt) {
+        const resolvedName =
+          routeName.trim() ||
+          suggestFreeRideNameFromSource(undefined) ||
+          suggestFreeRouteName()
+        const description =
+          routeDescription.trim() || 'Recorrido libre. Solo visible en tu actividad.'
+        const pathKm = Math.max(0, recordedDistanceM / 1000)
+        const sealed = await liveRideJournal.sealAsFreeRide({
           userId: user.id,
-          exportedPoints,
-          toGpsPoints: exportedToGpsPoints,
-          routesInMemory: routes,
-          offRouteFlag: routeAttemptOffRoute,
-          startGateCrossed,
-          gateTiming: routeAttemptGateTiming,
-          pauseIntervals: recordingPauseIntervals,
-          offRouteAborted: lastStopReason === 'off_route_abort',
-          fallAborted: lastStopReason === 'fall_abort',
+          routeName: resolvedName,
+          description,
+          trackType,
+          pathLengthKm: pathKm,
         })
 
-        if (attemptResult.kind === 'queued_locally') {
+        let saved: Awaited<ReturnType<typeof confirmSealedFreeRide>> | Awaited<
+          ReturnType<typeof savePrivateFreeRide>
+        >
+        if (sealed) {
+          saved = await confirmSealedFreeRide({
+            localSessionId: sealed.sessionId,
+            userId: user.id,
+            routeName: resolvedName,
+          })
+        } else {
+          const storedPoints = await liveRideJournal.readMapPoints()
+          const exportedPoints = storedPoints.length >= 2 ? storedPoints : exportPoints()
+          if (exportedPoints.length < 2) {
+            setSaveError('Se requieren al menos 2 puntos')
+            setIsSaving(false)
+            return
+          }
+          saved = await savePrivateFreeRide({
+            userId: user.id,
+            exportedPoints,
+            toGpsPoints: exportedToGpsPoints,
+            pathLengthKm: pathLengthKmFromPoints(exportedPoints),
+            routeName: routeName.trim() || undefined,
+            routeDescription: routeDescription.trim() || undefined,
+            trackType,
+            useOsmRoadSnap,
+            useOsmTrailSnap,
+            gateTiming: routeAttemptGateTiming,
+            pauseIntervals: recordingPauseIntervals,
+          })
+          // Copia nueva en IDB: borramos la sesión live para no duplicar.
+          liveRideJournal.discard()
+        }
+
+        if (saved.pendingSync) {
           toast.success(
-            'Bajada guardada en el teléfono',
+            'Ruta guardada en el teléfono',
             'BLU3 la sube sola cuando haya señal. No se perdió.',
             { duration: 7000 }
           )
-          setIsSaving(false)
-          resetAfterPersist()
-          router.push('/dashboard/activity')
-          return
+          await runGoProAfterSave(saved.attemptId ?? null)
+        } else {
+          void tryPersistRouteIconFromLocalAi({
+            routeId: saved.routeId,
+            name: saved.routeName,
+            description: routeDescription.trim() || undefined,
+            difficulty: 'Intermediate',
+          })
+          await linkSquadAttemptIfNeeded(saved.attemptId)
+          toast.success('Ruta guardada', `«${saved.routeName}» ya está en tu actividad.`, {
+            duration: 6500,
+          })
+          await runGoProAfterSave(saved.attemptId)
         }
 
-        if (attemptResult.kind === 'valid_attempt_saved') {
-          await linkSquadAttemptIfNeeded(attemptResult.attemptId)
-          const goproClips = await tryGoProPostSave(attemptResult.attemptId, exportedPoints)
-          if (goproClips.length > 0) {
-            toast.success(
-              'Vídeo GoPro',
-              goproClips.length === 1
-                ? 'Clip vinculado a tu intento y copiado a la galería.'
-                : `${goproClips.length} clips de esta bajada descargados y vinculados.`,
-            )
-          }
-          toast.success(
-            'Intento guardado',
-            `Tu tiempo quedó registrado en «${attemptResult.routeName}».`,
-            { duration: 6500 }
-          )
-          setIsSaving(false)
-          resetAfterPersist()
+        setIsSaving(false)
+        setShowSaveModal(false)
+        clearRecording()
+        setRouteName('')
+        setRouteDescription('')
+        setNewRouteSelectedName(null)
+        setTrackType('trail')
+        setUseOsmRoadSnap(false)
+        setUseOsmTrailSnap(false)
+        setSaveContext('new')
+        recordingTargetRef.current = 'new'
+        if (!saved.pendingSync && saved.attemptId) {
           router.push(
-            `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptResult.attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
+            `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(saved.attemptId)}&routeId=${encodeURIComponent(saved.routeId)}&from=record`
           )
-          return
+        } else {
+          router.push('/dashboard/activity')
         }
+        return
+      }
 
-        let routeForSnap = routes.find((r) => r.id === routeId)
-        if (!routeForSnap || routeForSnap.trackPoints.length < 2) {
-          try {
-            const repo = new SupabaseRouteRepository()
-            const fetched = await Promise.race([
-              repo.getRouteById(routeId),
-              new Promise<null>((resolve) => {
-                setTimeout(() => resolve(null), 4_000)
-              }),
-            ])
-            if (fetched && fetched.trackPoints.length >= 2) {
-              routeForSnap = fetched
-            }
-          } catch {
-            /* el nombre es opcional; el trazo ya se guarda en el teléfono */
+      const storedPoints = await liveRideJournal.readMapPoints()
+      const exportedPoints = storedPoints.length >= 2 ? storedPoints : exportPoints()
+
+      if (exportedPoints.length < 2) {
+        setSaveError('Se requieren al menos 2 puntos')
+        setIsSaving(false)
+        return
+      }
+
+      const recordedPathKm = pathLengthKmFromPoints(exportedPoints)
+      const routeId = target.routeId
+      const attemptResult = await savePublishedRouteAttempt({
+        routeId,
+        userId: user.id,
+        exportedPoints,
+        toGpsPoints: exportedToGpsPoints,
+        routesInMemory: routes,
+        offRouteFlag: routeAttemptOffRoute,
+        startGateCrossed,
+        gateTiming: routeAttemptGateTiming,
+        pauseIntervals: recordingPauseIntervals,
+        offRouteAborted: lastStopReason === 'off_route_abort',
+        fallAborted: lastStopReason === 'fall_abort',
+      })
+
+      if (attemptResult.kind === 'queued_locally') {
+        toast.success(
+          'Bajada guardada en el teléfono',
+          'BLU3 la sube sola cuando haya señal. No se perdió.',
+          { duration: 7000 }
+        )
+        exportedPoints.length = 0
+        liveRideJournal.releasePointer()
+        await runGoProAfterSave(null)
+        setIsSaving(false)
+        resetAfterPersist()
+        router.push('/dashboard/activity')
+        return
+      }
+
+      if (attemptResult.kind === 'valid_attempt_saved') {
+        await linkSquadAttemptIfNeeded(attemptResult.attemptId)
+        toast.success(
+          'Intento guardado',
+          `Tu tiempo quedó registrado en «${attemptResult.routeName}».`,
+          { duration: 6500 }
+        )
+        const attemptId = attemptResult.attemptId
+        exportedPoints.length = 0
+        liveRideJournal.releasePointer()
+        await runGoProAfterSave(attemptId)
+        setIsSaving(false)
+        resetAfterPersist()
+        router.push(
+          `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
+        )
+        return
+      }
+
+      let routeForSnap = routes.find((r) => r.id === routeId)
+      if (!routeForSnap || routeForSnap.trackPoints.length < 2) {
+        try {
+          const repo = new SupabaseRouteRepository()
+          const fetched = await Promise.race([
+            repo.getRouteById(routeId),
+            new Promise<null>((resolve) => {
+              setTimeout(() => resolve(null), 4_000)
+            }),
+          ])
+          if (fetched && fetched.trackPoints.length >= 2) {
+            routeForSnap = fetched
           }
+        } catch {
+          /* el nombre es opcional; el trazo ya se guarda en el teléfono */
         }
+      }
 
-        if (attemptResult.kind === 'free_ride') {
-          const saved = await savePrivateFreeRide({
+      const resolvedName =
+        routeName.trim() ||
+        suggestFreeRideNameFromSource(routeForSnap?.name) ||
+        suggestFreeRouteName()
+      const sealed = await liveRideJournal.sealAsFreeRide({
+        userId: user.id,
+        routeName: resolvedName,
+        description:
+          routeDescription.trim() ||
+          (routeForSnap?.name
+            ? `Recorrido libre (no completó «${routeForSnap.name}»). Solo en tu actividad.`
+            : 'Recorrido libre. Solo visible en tu actividad.'),
+        trackType,
+        pathLengthKm: recordedPathKm,
+      })
+
+      const saved = sealed
+        ? await confirmSealedFreeRide({
+            localSessionId: sealed.sessionId,
+            userId: user.id,
+            routeName: resolvedName,
+          })
+        : await savePrivateFreeRide({
             userId: user.id,
             exportedPoints,
             toGpsPoints: exportedToGpsPoints,
@@ -1840,69 +2167,9 @@ export default function RecordRoutePage() {
             gateTiming: routeAttemptGateTiming,
             pauseIntervals: recordingPauseIntervals,
           })
-          if (saved.pendingSync) {
-            toast.success(
-              'Ruta guardada en el teléfono',
-              'BLU3 la sube sola cuando haya señal. No se perdió.',
-              { duration: 7000 }
-            )
-            setIsSaving(false)
-            resetAfterPersist()
-            router.push('/dashboard/activity')
-            return
-          }
-          const fallMsg =
-            attemptResult.outcome.reason === 'fall' || lastStopReason === 'fall_abort'
-          toast.info(
-            fallMsg ? 'Guardado tras caída' : 'Guardado como ruta libre',
-            fallMsg
-              ? 'Solo en tu actividad: no se mezcla con el ranking ni con las medias de quien llegó a meta.'
-              : 'Recorrido incompleto o fuera del trazado: solo aparece en tu actividad (sin ranking público).',
-            { duration: 8000 }
-          )
-          void tryPersistRouteIconFromLocalAi({
-            routeId: saved.routeId,
-            name: saved.routeName,
-            description: routeDescription.trim() || undefined,
-            difficulty: 'Intermediate',
-          })
-          await linkSquadAttemptIfNeeded(saved.attemptId)
-          if (saved.attemptId) {
-            const goproClips = await tryGoProPostSave(saved.attemptId, exportedPoints)
-            if (goproClips.length > 0) {
-              toast.success(
-                'Vídeo GoPro',
-                goproClips.length === 1
-                  ? 'Clip vinculado a tu recorrido libre.'
-                  : `${goproClips.length} clips vinculados a tu recorrido libre.`,
-              )
-            }
-          }
-          resetAfterPersist()
-          if (saved.attemptId) {
-            router.push(
-              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(saved.attemptId)}&routeId=${encodeURIComponent(saved.routeId)}&from=record`
-            )
-          } else {
-            router.push('/dashboard/activity')
-          }
-          return
-        }
-      }
 
-      const saved = await savePrivateFreeRide({
-        userId: user.id,
-        exportedPoints,
-        toGpsPoints: exportedToGpsPoints,
-        pathLengthKm: recordedPathKm,
-        routeName: routeName.trim() || undefined,
-        routeDescription: routeDescription.trim() || undefined,
-        trackType,
-        useOsmRoadSnap,
-        useOsmTrailSnap,
-        gateTiming: routeAttemptGateTiming,
-        pauseIntervals: recordingPauseIntervals,
-      })
+      exportedPoints.length = 0
+      if (!sealed) liveRideJournal.discard()
 
       if (saved.pendingSync) {
         toast.success(
@@ -1910,21 +2177,22 @@ export default function RecordRoutePage() {
           'BLU3 la sube sola cuando haya señal. No se perdió.',
           { duration: 7000 }
         )
+        await runGoProAfterSave(saved.attemptId ?? null)
         setIsSaving(false)
-        setShowSaveModal(false)
-        clearRecording()
-        setRouteName('')
-        setRouteDescription('')
-        setNewRouteSelectedName(null)
-        setTrackType('trail')
-        setUseOsmRoadSnap(false)
-        setUseOsmTrailSnap(false)
-        setSaveContext('new')
-        recordingTargetRef.current = 'new'
+        resetAfterPersist()
         router.push('/dashboard/activity')
         return
       }
 
+      const fallMsg =
+        attemptResult.outcome.reason === 'fall' || lastStopReason === 'fall_abort'
+      toast.info(
+        fallMsg ? 'Guardado tras caída' : 'Guardado como ruta libre',
+        fallMsg
+          ? 'Solo en tu actividad: no se mezcla con el ranking ni con las medias de quien llegó a meta.'
+          : 'Recorrido incompleto o fuera del trazado: solo aparece en tu actividad (sin ranking público).',
+        { duration: 8000 }
+      )
       void tryPersistRouteIconFromLocalAi({
         routeId: saved.routeId,
         name: saved.routeName,
@@ -1932,24 +2200,8 @@ export default function RecordRoutePage() {
         difficulty: 'Intermediate',
       })
       await linkSquadAttemptIfNeeded(saved.attemptId)
-      if (saved.attemptId) {
-        const goproClips = await tryGoProPostSave(saved.attemptId, exportedPoints)
-        if (goproClips.length > 0) {
-          toast.success('Vídeo GoPro', 'Clip vinculado a tu nueva ruta.')
-        }
-      }
-
-      setIsSaving(false)
-      setShowSaveModal(false)
-      clearRecording()
-      setRouteName('')
-      setRouteDescription('')
-      setNewRouteSelectedName(null)
-      setTrackType('trail')
-      setUseOsmRoadSnap(false)
-      setUseOsmTrailSnap(false)
-      setSaveContext('new')
-      recordingTargetRef.current = 'new'
+      await runGoProAfterSave(saved.attemptId)
+      resetAfterPersist()
       if (saved.attemptId) {
         router.push(
           `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(saved.attemptId)}&routeId=${encodeURIComponent(saved.routeId)}&from=record`
@@ -1958,9 +2210,13 @@ export default function RecordRoutePage() {
         router.push('/dashboard/activity')
       }
     } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : 'Error guardando'
+      console.warn('Guardado de bajada', err)
+      toast.error(
+        'No se pudo confirmar',
+        'La bajada sigue en el teléfono. Vuelve a guardar cuando la pantalla responda.',
+        { duration: 8000 }
       )
+      setSaveError(err instanceof Error ? err.message : 'Error guardando')
       setIsSaving(false)
     }
   }
@@ -2430,7 +2686,12 @@ export default function RecordRoutePage() {
         open={createRouteModalOpen}
         onClose={() => setCreateRouteModalOpen(false)}
         name={newRouteDraftName}
-        onNameChange={setNewRouteDraftName}
+        onNameChange={(value) => {
+          setNewRouteDraftName(value)
+          setNewRouteNameError(null)
+        }}
+        nameError={newRouteNameError}
+        checkingName={checkingRouteName}
         description={newRouteDraftDescription}
         onDescriptionChange={setNewRouteDraftDescription}
         onCreate={() => { void handleCreateNewRouteDraft() }}
@@ -2482,7 +2743,15 @@ export default function RecordRoutePage() {
         isSaving={isSaving}
         onCancel={handleCancel}
         onSave={() => {
-          void handleSave()
+          void handleSave().catch((err) => {
+            console.warn('Guardado de bajada', err)
+            toast.error(
+              'No se pudo confirmar',
+              'La bajada sigue en el teléfono. Vuelve a intentar.',
+              { duration: 8000 }
+            )
+            setIsSaving(false)
+          })
         }}
       />
       </div>

@@ -10,6 +10,8 @@ import {
 import { ProcessedTrackPoint } from '../../domain/GPSTrack'
 import { RouteEnhancementService } from '../../application/RouteEnhancementService'
 import { heuristicRouteIconKey } from '@/lib/routeThemedIcons'
+import { assertRouteNameAvailable, isRouteNameTakenError } from '@/lib/routeNameAvailability'
+import { normalizeRouteName } from '@/lib/routeName'
 
 export class SupabaseRouteRepository implements RouteRepository {
   private client = createClient()
@@ -19,6 +21,7 @@ export class SupabaseRouteRepository implements RouteRepository {
     routeData: RouteCreationRequest,
     createdBy: string
   ): Promise<Route> {
+    await assertRouteNameAvailable(routeData.name)
     console.log('Creando ruta...', {
       name: routeData.name,
       difficulty: routeData.difficulty,
@@ -76,6 +79,7 @@ export class SupabaseRouteRepository implements RouteRepository {
 
     if (routeError || !route) {
       console.error('Error creando ruta:', routeError)
+      if (isRouteNameTakenError(routeError)) throw routeError
       throw new Error(
         `Failed to create route: ${routeError?.message || 'Unknown error'}`
       )
@@ -194,6 +198,18 @@ export class SupabaseRouteRepository implements RouteRepository {
       }
     }
 
+    if (updates.name !== undefined) {
+      const { data: current } = await this.client
+        .from('routes')
+        .select('name')
+        .eq('id', routeId)
+        .maybeSingle()
+      const sameName =
+        current != null &&
+        normalizeRouteName(String(current.name)) === normalizeRouteName(updates.name)
+      if (!sameName) await assertRouteNameAvailable(updates.name, routeId)
+    }
+
     // Update route metadata
     if (Object.keys(updateData).length > 0) {
       const { error } = await this.client
@@ -202,6 +218,7 @@ export class SupabaseRouteRepository implements RouteRepository {
         .eq('id', routeId)
 
       if (error) {
+        if (isRouteNameTakenError(error)) throw error
         throw new Error(`Failed to update route: ${error.message}`)
       }
     }

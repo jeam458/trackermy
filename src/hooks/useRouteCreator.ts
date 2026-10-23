@@ -12,6 +12,7 @@ import { releaseSyncSession, tryClaimSyncSession } from '@/lib/syncSessionClaim'
 import { tryPersistRouteIconFromLocalAi } from '@/lib/refineRouteIconWithLocalAi'
 import { User } from '@/core/domain/User'
 import { MapPoint } from '@/components/routes/RouteMapEditor'
+import { assertRouteNameAvailable, isRouteNameTakenError } from '@/lib/routeNameAvailability'
 
 export interface RouteCreationState {
   // Puntos seleccionados
@@ -385,6 +386,8 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
         throw new Error('Usuario no autenticado. Por favor inicia sesión nuevamente.')
       }
 
+      await assertRouteNameAvailable(name.trim())
+
       const allRawPoints = [startPoint!, ...trackPoints, endPoint!].filter(
         (p): p is MapPoint => p !== null
       )
@@ -455,6 +458,7 @@ export function useRouteCreator(currentUser: User): UseRouteCreatorReturn {
         finishLocal()
         return { success: true, routeId: route.id, pendingSync: false, errors: [] }
       } catch (uploadError) {
+        if (isRouteNameTakenError(uploadError)) throw uploadError
         console.warn('Ruta creada queda en el teléfono', uploadError)
         finishLocal()
         return { success: true, routeId: localId, pendingSync: true, errors: [] }

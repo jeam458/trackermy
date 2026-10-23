@@ -101,13 +101,15 @@ export async function savePublishedRouteAttempt(params: {
     return { kind: 'free_ride', outcome }
   }
 
+  // Snap O(n·m) en bajadas largas tumba el WebView: encolar crudo y subir después.
+  const heavyTrack = exportedPoints.length > 900
   const { gpsPoints, performance } = prepareAttemptGpsForSave({
     exportedPoints,
     toGpsPoints,
     gateTiming,
     pauseIntervals,
     routeForSnap: routeForSnap ?? null,
-    snapToPublishedRoute: true,
+    snapToPublishedRoute: !heavyTrack,
   })
 
   const routeName = routeForSnap?.name ?? 'Ruta'
@@ -121,7 +123,7 @@ export async function savePublishedRouteAttempt(params: {
   })
 
   const online = typeof navigator === 'undefined' || navigator.onLine !== false
-  if (!online || !tryClaimSyncSession(localSessionId)) {
+  if (heavyTrack || !online || !tryClaimSyncSession(localSessionId)) {
     return { kind: 'queued_locally', routeId, routeName }
   }
 

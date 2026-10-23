@@ -6,6 +6,7 @@ import { useDashboardBack } from '@/app/dashboard/components/DashboardHardwareBa
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import { RouteEnhancementService } from '@/core/application/RouteEnhancementService'
+import { isRouteNameTakenError } from '@/lib/routeNameAvailability'
 import { RouteMapEditorDynamic } from '@/components/routes/MapWrapper'
 import { MapPoint } from '@/components/routes/RouteMapEditor'
 import {
@@ -314,6 +315,10 @@ function EditRoutePageInner() {
       router.push(routeViewUrl(routeId, 'routes'))
     } catch (error) {
       console.error('Error guardando ruta:', error)
+      if (isRouteNameTakenError(error)) {
+        toast.error('Ese nombre ya existe', 'Elige otro nombre. Solo puede haber una ruta con ese nombre.')
+        return
+      }
       toast.error('Error al guardar', 'Hubo un problema al guardar la ruta. Inténtalo de nuevo.')
     } finally {
       setIsSaving(false)
