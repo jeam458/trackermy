@@ -60,6 +60,7 @@ import { processGoProClipsAfterAttempt } from '@/services/gopro/processGoProClip
 import { resolveGpsT0EpochMs } from '@/services/gopro/computeVideoGpsOffsetMs'
 import { readPreferredGoProDevice } from '@/services/gopro/goproPreferredDevice'
 import { useSquadSession } from '@/hooks/useSquadSession'
+import { useGpsInactivityPause } from '@/hooks/useGpsInactivityPause'
 import { useSquadLivePositions } from '@/hooks/useSquadLivePositions'
 import { useGoProSession } from '@/hooks/useGoProSession'
 import type { RouteAttemptGatesConfig } from '@/hooks/useGPSRecorder'
@@ -72,6 +73,7 @@ import { RecordSaveModal } from './components/RecordSaveModal'
 import { CountdownOverlay } from './components/CountdownOverlay'
 import { EntryChoiceModal } from './components/EntryChoiceModal'
 import { SquadLobbyModal } from './components/SquadLobbyModal'
+import { SquadPauseIndicator } from './components/SquadPauseIndicator'
 import { GoProPickerModal } from './components/GoProPickerModal'
 import { GoProStatusChip } from './components/GoProStatusChip'
 import { BackgroundRideHint } from '@/components/recording/BackgroundRideHint'
@@ -321,6 +323,7 @@ export default function RecordRoutePage() {
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [stopGateError, setStopGateError] = useState<string | null>(null)
+  const [goproProgress, setGoproProgress] = useState<{ phase: string; current: number; total: number } | null>(null)
   const [trackType, setTrackType] = useState<RouteTrackType>('trail')
   const [useOsmRoadSnap, setUseOsmRoadSnap] = useState(false)
   const [useOsmTrailSnap, setUseOsmTrailSnap] = useState(false)
@@ -451,6 +454,7 @@ export default function RecordRoutePage() {
   const onRecordingStoppedRef = useRef<
     (pts: MapPoint[], meta?: { gateTiming: import('@/lib/routeAttemptGateTiming').RouteAttemptGateTiming | null }) => void
   >(() => {})
+  const savedAttemptIdRef = useRef<string | null>(null)
   const finalizeInFlightRef = useRef(false)
 
   // Hook de grabación GPS
@@ -469,6 +473,9 @@ export default function RecordRoutePage() {
     distanceMetersToEnd,
     routeAttemptGateTiming,
     startGateCrossed,
+    finishCrossed,
+    getTrackerState,
+    restoreTrackerState,
     recordingPauseIntervals,
     lastStopReason,
     recordedDistanceM,
@@ -514,6 +521,9 @@ export default function RecordRoutePage() {
   })
 
   isRecordingRef.current = isRecording
+  const squadAutoPausedRef = useRef(false)
+  const inactivityAutoPausedRef = useRef(false)
+
   isPausedRef.current = isPaused
   armBusyRef.current = armCountdown !== null || startingArm
 
@@ -545,6 +555,7 @@ export default function RecordRoutePage() {
       gpsPaused: isPaused,
       startGateCrossed,
       hasPublishedGates: Boolean(routeAttemptGates),
+      finishCrossed,
     },
     {
       onRemotePause: () => {
@@ -558,6 +569,13 @@ export default function RecordRoutePage() {
         // Teléfono guardado: squad → ruta del líder; si no, circuito cercano o libre.
         toast.info('GoPro REC', 'Arrancando el recorrido en PATT…', { duration: 3500 })
         void handleStartRef.current()
+      },
+      onRemoteStopRecording: () => {
+        const attemptId = savedAttemptIdRef.current
+        if (attemptId && goProConnectedRef.current) {
+          toast.info('GoPro detenida', 'Descargando el vídeo de la bajada…', { duration: 6000 })
+          void runGoProAfterSaveRef.current(attemptId)
+        }
       },
     },
   )
@@ -613,6 +631,89 @@ export default function RecordRoutePage() {
     enabled: isRecording && Boolean(squadSession.sessionId),
   })
 
+
+  // Sincronización de pausa/resume grupal por proximidad.
+  // Cuando el líder pausa, los miembros cercanos (≤100m) se pausan automáticamente.
+  // Los resagados siguen su cronómetro y se pausan cuando alcanzan al grupo.
+  useEffect(() => {
+    if (!squadSession.isInSquad || squadSession.isHost) return
+    if (!isRecording) return
+
+    const status = squadSession.sessionStatus
+    const hostUserId = squadSession.lobby?.session.host_user_id
+
+    // Encontrar posición del líder.
+    const leaderMarker = hostUserId
+      ? squadPeerMarkers.find((m) => m.userId === hostUserId)
+      : null
+
+    // Posición actual del rider.
+    const currentPos = squadLivePosition
+    if (!currentPos) return
+
+    if (status === 'paused') {
+      // Si el líder está cerca (≤100m) y no estamos pausados → auto-pause.
+      if (leaderMarker && !isPaused) {
+        const dist = haversineMeters(
+          currentPos.latitude,
+          currentPos.longitude,
+          leaderMarker.latitude,
+          leaderMarker.longitude,
+        )
+        if (dist <= 100) {
+          pauseRecording()
+          squadAutoPausedRef.current = true
+        }
+      }
+      // Resagado: si algún miembro pausado está cerca (≤50m) → auto-pause.
+      if (!isPaused) {
+        const nearPaused = squadPeerMarkers.some((m) => {
+          const dist = haversineMeters(
+            currentPos.latitude,
+            currentPos.longitude,
+            m.latitude,
+            m.longitude,
+          )
+          return dist <= 50
+        })
+        if (nearPaused) {
+          pauseRecording()
+          squadAutoPausedRef.current = true
+        }
+      }
+    } else if (status === 'recording') {
+      // Si estábamos auto-pausados y el líder reanuda → auto-resume (si cerca).
+      if (squadAutoPausedRef.current && isPaused) {
+        if (leaderMarker) {
+          const dist = haversineMeters(
+            currentPos.latitude,
+            currentPos.longitude,
+            leaderMarker.latitude,
+            leaderMarker.longitude,
+          )
+          if (dist <= 100) {
+            resumeRecording()
+            squadAutoPausedRef.current = false
+          }
+        } else {
+          // Sin posición del líder, reanudar de todas formas.
+          resumeRecording()
+          squadAutoPausedRef.current = false
+        }
+      }
+    }
+  }, [
+    squadSession.sessionStatus,
+    squadSession.isInSquad,
+    squadSession.isHost,
+    squadPeerMarkers,
+    squadLivePosition,
+    isRecording,
+    isPaused,
+    pauseRecording,
+    resumeRecording,
+  ])
+
   const linkSquadAttemptIfNeeded = useCallback(
     async (attemptId: string | undefined) => {
       if (!attemptId) return
@@ -635,14 +736,20 @@ export default function RecordRoutePage() {
       const offsetMs = goProOffsetRef.current(gpsT0)
       try {
         squadSession.noteRideMedia(rideSessionId, offsetMs)
-        return await processGoProClipsAfterAttempt({
-          importClips: (rid, aid) => importGoProClipsRef.current(rid, aid),
+        const clips = await processGoProClipsAfterAttempt({
+          importClips: (rid, aid, onProgress) => importGoProClipsRef.current(rid, aid, onProgress),
           rideSessionId,
           attemptId: attemptId ?? null,
           userId: user.id,
           videoGpsOffsetMs: offsetMs,
+          onProgress: (phase, current, total) => {
+            setGoproProgress({ phase, current, total })
+          },
         })
+        setTimeout(() => setGoproProgress(null), 2000)
+        return clips
       } catch {
+        setGoproProgress(null)
         return []
       }
     },
@@ -650,6 +757,8 @@ export default function RecordRoutePage() {
   )
 
   /** Tras guardar el recorrido: si hay GoPro, descarga el vídeo antes de salir de la pantalla. */
+  const runGoProAfterSaveRef = useRef<(attemptId?: string | null) => Promise<void>>(async () => {})
+  const restoreClipWindowsRef = useRef<(windows: Array<{ startedAtMs: number; endedAtMs: number | null }>, startedAt: number, endedAt: number | null) => void>(() => {})
   const runGoProAfterSave = useCallback(
     async (attemptId?: string | null) => {
       if (!goProConnectedRef.current && goProClipCountRef.current <= 0) return
@@ -1497,6 +1606,12 @@ export default function RecordRoutePage() {
       }
       wasGpsRecordingRef.current = true
       adoptLiveRide(snap)
+      goPro.restoreClipWindows(
+        snap.clipWindows ?? [],
+        snap.shutterStartedAtMs ?? 0,
+        snap.shutterEndedAtMs ?? null,
+      )
+      restoreTrackerState(snap.trackerState ?? null)
       liveMetaReady.current = true
       toast.info(
         'Bajada en curso',
@@ -1511,20 +1626,27 @@ export default function RecordRoutePage() {
     liveRideJournal.note({
       recordingTarget: recordingTargetRef.current,
       startGateCrossed,
+      finishCrossed,
       awaitingStartGate,
       offRoute: routeAttemptOffRoute,
       gateTiming: routeAttemptGateTiming,
       pauses: recordingPauseIntervals,
       lastStopReason,
+      clipWindows: goPro.getClipWindows(),
+      shutterStartedAtMs: goPro.getShutterStartedAtMs(),
+      shutterEndedAtMs: goPro.getShutterEndedAtMs(),
+      trackerState: getTrackerState(),
     })
   }, [
     isRecording,
     startGateCrossed,
+    finishCrossed,
     awaitingStartGate,
     routeAttemptOffRoute,
     routeAttemptGateTiming,
     recordingPauseIntervals,
     lastStopReason,
+    goPro.clipCount,
   ])
 
   const distanceM = recordedDistanceM
@@ -1765,10 +1887,46 @@ export default function RecordRoutePage() {
   const handlePauseResume = () => {
     if (isPaused) {
       resumeRecording()
+      inactivityAutoPausedRef.current = false
+      if (squadSession.isInSquad && squadSession.isHost) {
+        void squadSession.resumeSession()
+      }
     } else {
       pauseRecording()
+      if (squadSession.isInSquad && squadSession.isHost) {
+        void squadSession.pauseSession()
+      }
     }
   }
+
+  // Auto-pausa por inactividad GPS (funciona offline).
+  // Cuando el rider se detiene (>5s sin movimiento), pausa automáticamente.
+  // Cuando se mueve de nuevo, reanuda automáticamente.
+  // El GoPro sigue automáticamente porque el shutter depende de gpsPaused.
+  useGpsInactivityPause({
+    isRecording,
+    isPaused,
+    currentSpeed,
+    awaitingStartGate,
+    onPause: () => {
+      inactivityAutoPausedRef.current = true
+      pauseRecording()
+      // Si está en squad y es host, propagar pausa.
+      if (squadSession.isInSquad && squadSession.isHost) {
+        void squadSession.pauseSession()
+      }
+    },
+    onResume: () => {
+      inactivityAutoPausedRef.current = false
+      resumeRecording()
+      // Si está en squad y es host, propagar reanudación.
+      if (squadSession.isInSquad && squadSession.isHost) {
+        void squadSession.resumeSession()
+      }
+    },
+    isInSquad: squadSession.isInSquad,
+    autoPausedRef: inactivityAutoPausedRef,
+  })
 
   // Manejar detención (última toma de alta presión al cerrar = trazo hasta el destino real)
   const handleStop = () => {
@@ -1784,6 +1942,7 @@ export default function RecordRoutePage() {
   }
 
   const resetAfterPersist = useCallback(() => {
+    savedAttemptIdRef.current = null
     setShowSaveModal(false)
     clearRecording()
     setRouteName('')
@@ -1849,7 +2008,17 @@ export default function RecordRoutePage() {
             liveRideJournal.releasePointer()
             const attemptId = result.attemptId
             const routeId = result.routeId
-            await runGoProAfterSave(attemptId)
+            savedAttemptIdRef.current = attemptId
+            // Si la GoPro sigue grabando, diferir la descarga del vídeo hasta que se detenga.
+            if (!goPro.encoding) {
+              await runGoProAfterSave(attemptId)
+            } else {
+              toast.info(
+                'GoPro sigue grabando',
+                'El vídeo se descargará cuando detengas la GoPro.',
+                { duration: 6000 }
+              )
+            }
             resetAfterPersist()
             router.push(
               `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
@@ -1936,6 +2105,10 @@ export default function RecordRoutePage() {
       squadSession,
     ]
   )
+
+  useEffect(() => {
+    runGoProAfterSaveRef.current = runGoProAfterSave
+  }, [runGoProAfterSave])
 
   useEffect(() => {
     onRecordingStoppedRef.current = finalizeAfterStop
@@ -2583,6 +2756,8 @@ export default function RecordRoutePage() {
             mapAvatarUrl={mapAvatarUrl}
             isPaused={isPaused}
             awaitingStartGate={awaitingStartGate}
+            finishCrossed={finishCrossed}
+            clipCount={goPro.clipCount}
             controlsDocked
           />
         )}
@@ -2595,6 +2770,35 @@ export default function RecordRoutePage() {
         onSelectExisting={() => { setEntryChoiceModalOpen(false); setRouteSetupExistingOnly(true); setRouteSetupOpen(true) }}
         onOpenSquad={() => { setEntryChoiceModalOpen(false); setSquadLobbyOpen(true) }}
       />
+
+      <SquadPauseIndicator
+        squadStatus={squadSession.sessionStatus}
+        isInSquad={squadSession.isInSquad}
+        isHost={squadSession.isHost}
+      />
+
+      {goproProgress && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[1096] rounded-xl border border-white/10 bg-gdh-card/95 px-4 py-2 shadow-xl backdrop-blur-md">
+          <p className="text-xs text-slate-300">
+            {goproProgress.phase === 'download' && 'Descargando vídeo…'}
+            {goproProgress.phase === 'save' && 'Guardando vídeo…'}
+            {goproProgress.phase === 'upload' && 'Subiendo vídeo…'}
+            {goproProgress.total > 0 && (
+              <span className="ml-2 font-mono tabular-nums text-gdh-brand-highlight">
+                {goproProgress.current}/{goproProgress.total}
+              </span>
+            )}
+          </p>
+          {goproProgress.total > 0 && (
+            <div className="mt-1.5 h-1 w-48 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gdh-brand-highlight transition-all duration-300"
+                style={{ width: `${Math.min(100, (goproProgress.current / goproProgress.total) * 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       <SquadLobbyModal
         open={squadLobbyOpen}
@@ -2630,6 +2834,12 @@ export default function RecordRoutePage() {
           squadSession.leaveSession()
           setSquadLobbyOpen(false)
         }}
+        onKickMember={async (userId) => {
+          await squadSession.kickMember(userId)
+          toast.success('Miembro expulsado', 'Se eliminó del squad.')
+        }}
+        isHost={squadSession.isHost}
+        currentUserId={user?.id ?? null}
       />
 
       <GoProPickerModal

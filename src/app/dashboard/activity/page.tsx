@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { Star, ChevronRight, MessageCircle, Heart, Sparkles, Route, Trophy, Menu } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import {
   DashboardAppTopBar,
@@ -469,8 +470,11 @@ export default function ActivityPage() {
       }
     >
       {loading ? (
-        <div className="flex min-h-[min(70dvh,32rem)] flex-col items-center justify-center py-16">
-          <BrandLogoLoader label={messages.activity.loadingLabel} compact showRing />
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-40 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
+          <Skeleton className="h-32 w-full rounded-2xl" />
         </div>
       ) : (
       <div className="space-y-5">

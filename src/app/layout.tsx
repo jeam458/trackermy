@@ -16,7 +16,23 @@ const pattSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "BLU3",
   description: "Tu compañero de descenso: rutas, actividad y ranking",
-  manifest: "/manifest.json"
+  manifest: "/manifest.json",
+  openGraph: {
+    title: "BLU3",
+    description: "Tu compañero de descenso: rutas, actividad y ranking",
+    type: "website",
+    locale: "es_ES",
+    siteName: "BLU3",
+  },
+  twitter: {
+    card: "summary",
+    title: "BLU3",
+    description: "Tu compañero de descenso: rutas, actividad y ranking",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({
@@ -27,8 +43,9 @@ export default function RootLayout({
   return (
     <html lang="es">
       <body
-        className={`${pattSans.variable} min-h-[100dvh] bg-gdh-canvas font-sans text-slate-100 antialiased`}
+        className={`${pattSans.variable} min-h-[100dvh] bg-gdh-canvas font-sans text-slate-100 antialiased gdh-grain`}
       >
+        <a href="#main-content" className="skip-to-content">Saltar al contenido</a>
         <ToastProvider>
           <AppBootstrapGate>
             <OAuthDeepLinkHandler />

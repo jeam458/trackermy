@@ -13,6 +13,8 @@ export type LocalRideClip = {
   partIndex: number
   createdAt: number
   uploadedAt?: number
+  /** Desfase vídeo ↔ GPS (ms) para sincronización. */
+  videoGpsOffsetMs?: number
 }
 
 function openDb(): Promise<IDBDatabase> {

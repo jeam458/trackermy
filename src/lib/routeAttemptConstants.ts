@@ -40,6 +40,27 @@ export const ROUTE_ATTEMPT_MAX_OFF_ROUTE_CEILING_M = 90
 /** Fixes consecutivos fuera de umbral antes de marcar intento inválido (~4 s a 1 Hz). */
 export const ROUTE_ATTEMPT_OFF_ROUTE_CONSECUTIVE_FIXES = 4
 
+/** Retroceso máximo (m) del arco antes de marcar backtracking. */
+export const ROUTE_ATTEMPT_BACKTRACK_MAX_M = 200
+
+/** Bins saltados consecutivos antes de marcar atajo. */
+export const ROUTE_ATTEMPT_SKIPPED_BINS_CONSECUTIVE = 2
+
+/** Velocidad máxima razonable en MTB (m/s) para validación de plausibilidad. */
+export const ROUTE_ATTEMPT_MAX_PLAUSIBLE_SPEED_MPS = 20
+
+/** Precisión GPS media máxima (m) para considerar el intento fiable. */
+export const ROUTE_ATTEMPT_MAX_AVG_ACCURACY_M = 35
+
+/** Factor de inflado del umbral off-route por velocidad (m por m/s). */
+export const ROUTE_ATTEMPT_OFF_ROUTE_SPEED_FACTOR = 0.5
+
+/** Tiempo mínimo entre CPs consecutivos (ms) para evitar trampa de velocidad. */
+export const ROUTE_ATTEMPT_CP_MIN_TIME_MS = 5000
+
+/** Diferencia máxima de distancia recorrida vs ruta publicada para no marcar atajo (%). */
+export const ROUTE_ATTEMPT_SHORTCUT_DISTANCE_RATIO = 0.85
+
 /** Progreso mínimo sobre la polilínea para auto-detener al cruzar la meta. */
 export const ROUTE_ATTEMPT_MIN_PATH_PROGRESS_FOR_FINISH = 0.86
 
@@ -49,8 +70,31 @@ export const ROUTE_ATTEMPT_MIN_PATH_PROGRESS_TO_SAVE = 0.72
 /**
  * Lookback máximo al estimar cruce de salida si el primer fix ya está dentro del radio.
  * Evita regalar segundos (extrapolación agresiva) o castigar por ruido GPS.
+ * Solo se aplica cuando el rider venía rodando (velocidad confirmada).
  */
 export const ROUTE_ATTEMPT_FAIR_START_LOOKBACK_MAX_SEC = 2.5
+
+/**
+ * Factores para el umbral DINÁMICO de movimiento en el gate de salida.
+ * El umbral real se calcula en runtime a partir del ruido GPS medido
+ * y la velocidad reciente del rider. Estos son factores de la fórmula.
+ */
+/** Piso absoluto de velocidad para considerar movimiento (m/s). ~1 km/h. */
+export const ROUTE_ATTEMPT_START_MOTION_MIN_SPEED_ABSOLUTE_MPS = 0.3
+/** Factor sobre el ruido GPS medido para el umbral de movimiento. */
+export const ROUTE_ATTEMPT_START_MOTION_NOISE_MARGIN_FACTOR = 1.3
+/** Factor sobre el ruido para considerar "ya rodando" en el primer fix. */
+export const ROUTE_ATTEMPT_START_MOTION_ROLLING_FACTOR = 1.5
+/** Velocidad mínima absoluta para considerar "ya rodando" (m/s). */
+export const ROUTE_ATTEMPT_START_MOTION_ROLLING_MIN_MPS = 2.0
+/** Factor de la velocidad reciente del rider para el umbral. */
+export const ROUTE_ATTEMPT_START_MOTION_RIDER_BASELINE_FACTOR = 0.3
+/** Ventana temporal (ms) de datos GPS para confirmar movimiento. */
+export const ROUTE_ATTEMPT_START_MOTION_CONFIRMATION_WINDOW_MS = 2000
+/** Umbral de cambio de rumbo (°) para considerar dirección consistente. */
+export const ROUTE_ATTEMPT_START_MOTION_DIRECTION_CONSISTENCY_DEG = 45
+/** Bonus de umbral cuando la dirección es consistente (multiplicador). */
+export const ROUTE_ATTEMPT_START_MOTION_DIRECTION_BONUS_FACTOR = 0.8
 
 /**
  * Lookahead máximo al estimar cruce de meta (si el fix aún no llegó al radio o ya está dentro).

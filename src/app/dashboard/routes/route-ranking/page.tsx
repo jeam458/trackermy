@@ -21,6 +21,7 @@ import {
   User,
 } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { routeViewUrl } from '@/lib/routeViewNavigation'
 import { formatRideDuration } from '@/lib/formatRideDuration'
 
@@ -361,8 +362,10 @@ function RouteRankingContent() {
       {!routeId ? (
         <p className="py-12 text-center text-slate-400">Falta el id de la ruta (?id=…)</p>
       ) : loading && ranking.length === 0 ? (
-        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
-          <BrandLogoLoader label="Cargando ranking..." compact showRing />
+        <div className="space-y-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 w-full rounded-2xl" />
+          ))}
         </div>
       ) : (
         <>

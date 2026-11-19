@@ -37,7 +37,7 @@ export function UnifyDuplicateRoutesModal({
 
   return (
     <div
-      className="fixed inset-0 z-[10070] flex items-start justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
+      className="fixed inset-0 z-[2147483647] flex items-start justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="unify-routes-title"

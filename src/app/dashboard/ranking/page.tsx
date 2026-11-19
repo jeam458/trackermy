@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ChevronRight, Trophy, Menu } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import {
   DashboardAppTopBar,
@@ -93,22 +95,25 @@ export default function RankingPage() {
     >
       <div className="space-y-6">
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-slate-400">
-          <BrandSpinner className="shrink-0" size={22} />
-          Cargando rutas…
+        <div className="space-y-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 w-full rounded-2xl" />
+          ))}
         </div>
       ) : routes.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/10 bg-slate-900/40 px-5 py-10 text-center gdh-immersive-panel">
-          <Trophy className="mx-auto text-slate-600 mb-3" size={40} />
-          <p className="text-slate-300 font-medium">No hay rutas públicas aún</p>
-          <p className="text-sm text-slate-500 mt-2">Cuando haya rutas publicadas, podrás abrir su ranking aquí.</p>
-          <Link
-            href="/dashboard/routes"
-            className="inline-block mt-5 text-sm font-semibold text-gdh-brand-highlight hover:text-gdh-brand-highlight/85"
-          >
-            Ir a mis rutas
-          </Link>
-        </div>
+        <EmptyState
+          icon={<Trophy size={24} />}
+          title="No hay rutas públicas aún"
+          description="Cuando haya rutas publicadas, podrás abrir su ranking aquí."
+          action={
+            <Link
+              href="/dashboard/routes"
+              className="text-sm font-semibold text-gdh-brand-highlight hover:text-gdh-brand-highlight/85"
+            >
+              Ir a mis rutas
+            </Link>
+          }
+        />
       ) : (
         <ul className="space-y-2">
           {routes.map((r) => (

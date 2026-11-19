@@ -79,7 +79,7 @@ export function useSquadLivePositions(options: {
   useEffect(() => {
     if (!enabled || !sessionId || !currentUserId || !position) return
     const now = Date.now()
-    if (now - lastPublishMs.current < 3500) return
+    if (now - lastPublishMs.current < 5000) return
     if (publishInFlight.current) return
 
     publishInFlight.current = true

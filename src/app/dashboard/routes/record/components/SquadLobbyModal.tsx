@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Copy, Users, LogOut, Loader2, ScanLine } from 'lucide-react'
+import { Copy, Users, LogOut, Loader2, ScanLine, X } from 'lucide-react'
 import type { SquadLobby } from '@/lib/squad/types'
 import { SquadQrCode } from './SquadQrCode'
 import { SquadQrScannerPanel } from './SquadQrScannerPanel'
@@ -19,6 +19,9 @@ type SquadLobbyModalProps = {
   onJoin: (code: string) => Promise<void>
   onScanPayload?: (raw: string) => Promise<void>
   onLeave: () => void
+  onKickMember?: (userId: string) => void
+  isHost?: boolean
+  currentUserId?: string | null
   initialJoinCode?: string | null
   qrValue?: string
   pendingSync?: boolean
@@ -39,6 +42,9 @@ export function SquadLobbyModal({
   onJoin,
   onScanPayload,
   onLeave,
+  onKickMember,
+  isHost = false,
+  currentUserId,
   initialJoinCode,
   qrValue,
   pendingSync,
@@ -49,10 +55,12 @@ export function SquadLobbyModal({
   const [mode, setMode] = useState<'menu' | 'join'>('menu')
   const [joinCode, setJoinCode] = useState('')
   const [scanOpen, setScanOpen] = useState(false)
+  const [confirmLeave, setConfirmLeave] = useState(false)
 
   useEffect(() => {
     if (!open) {
       setScanOpen(false)
+      setConfirmLeave(false)
       return
     }
     if (initialJoinCode?.trim()) {
@@ -141,6 +149,11 @@ export function SquadLobbyModal({
               <p className="mt-1 text-xs capitalize text-slate-400">
                 Estado: {lobby.session.status}
               </p>
+              {lobby.session.expires_at ? (
+                <p className="mt-0.5 text-[10px] text-slate-500">
+                  Expira: {new Date(lobby.session.expires_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}
+                </p>
+              ) : null}
               {routeLabel ? (
                 <p className="mt-2 text-sm text-white">{routeLabel}</p>
               ) : null}
@@ -209,19 +222,56 @@ export function SquadLobbyModal({
                         ) : null}
                       </p>
                     </div>
+                    {isHost && m.user_id !== currentUserId && m.role !== 'host' && onKickMember ? (
+                      <button
+                        type="button"
+                        onClick={() => onKickMember(m.user_id)}
+                        className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-400 transition-colors"
+                        aria-label={`Expulsar a ${m.full_name ?? 'Rider'}`}
+                      >
+                        <X size={14} aria-hidden />
+                      </button>
+                    ) : null}
                   </li>
                 ))}
               </ul>
             </div>
 
-            <button
-              type="button"
-              onClick={onLeave}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 hover:bg-white/10"
-            >
-              <LogOut size={16} aria-hidden />
-              Salir del squad
-            </button>
+            {confirmLeave ? (
+              <div className="space-y-2">
+                <p className="text-xs text-amber-200/90 text-center">
+                  ¿Salir del squad? Perderás la sincronización en tiempo real.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLeave(false)}
+                    className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 hover:bg-white/10"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmLeave(false)
+                      onLeave()
+                    }}
+                    className="flex-1 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300 hover:bg-red-500/20"
+                  >
+                    Salir
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmLeave(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 hover:bg-white/10"
+              >
+                <LogOut size={16} aria-hidden />
+                Salir del squad
+              </button>
+            )}
           </div>
         ) : mode === 'join' ? (
           <div className="mt-4 space-y-3">

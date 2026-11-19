@@ -1,6 +1,7 @@
 import type { MapPoint } from '@/hooks/useGPSRecorder'
 import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
+import type { SerializedTrackerState } from '@/lib/rideRouteVectorTracker'
 import { haversineMeters } from '@/lib/gpsRecordingMath'
 import { indexedDBService, type OfflineTrackPoint } from '@/services/IndexedDBService'
 import { decimateTrackForDisplay } from './decimateTrack'
@@ -18,7 +19,16 @@ export type LiveRideMeta = {
   distanceM: number
   elapsedSec: number
   startGateCrossed: boolean
+  finishCrossed: boolean
   awaitingStartGate: boolean
+  /** Ventanas de clips GoPro (startedAtMs, endedAtMs). Para recuperación tras crash. */
+  clipWindows: Array<{ startedAtMs: number; endedAtMs: number | null }>
+  /** Timestamp del primer shutter GoPro (epoch ms). */
+  shutterStartedAtMs: number
+  /** Timestamp del último shutter GoPro (epoch ms). */
+  shutterEndedAtMs: number | null
+  /** Estado serializado del tracker de ruta (crash recovery). */
+  trackerState: SerializedTrackerState | null
   offRoute: boolean
   gateTiming: RouteAttemptGateTiming | null
   pauses: RecordingPauseInterval[]
@@ -41,7 +51,12 @@ function emptyMeta(sessionId: string, userId: string | null, target: LiveRideTar
     distanceM: 0,
     elapsedSec: 0,
     startGateCrossed: false,
+    finishCrossed: false,
     awaitingStartGate: target !== 'new',
+    clipWindows: [],
+    shutterStartedAtMs: 0,
+    shutterEndedAtMs: null,
+    trackerState: null,
     offRoute: false,
     gateTiming: null,
     pauses: [],
@@ -306,10 +321,13 @@ class LiveRideJournal {
         this.lastLat = last.latitude
         this.lastLng = last.longitude
       }
-      const elapsedSec = Math.max(
-        0,
-        (Date.now() - pointer.startedAtMs - pausedMs(pointer.pauses)) / 1000
-      )
+      const elapsedSec =
+        pointer.finishCrossed && pointer.gateTiming?.finishCrossingEpochMs != null
+          ? Math.max(
+              0,
+              (pointer.gateTiming.finishCrossingEpochMs - pointer.startedAtMs) / 1000
+            )
+          : Math.max(0, (Date.now() - pointer.startedAtMs - pausedMs(pointer.pauses)) / 1000)
       return {
         ...pointer,
         elapsedSec,

@@ -62,8 +62,9 @@ export function RecordExistingRouteStatus({
         <div className="bg-gdh-sun/15 border border-gdh-sun/35 rounded-xl p-3 text-sm text-gdh-sun shadow-lg backdrop-blur-sm">
           <p className="font-semibold text-white">Línea de salida</p>
           <p>
-            El cronómetro empieza al estar a ≤ {gateRadiusM} m del inicio (radio base {startEndRadiusM}{' '}
-            m, ajustado por precisión GPS).
+            El cronómetro empieza al estar a ≤ {gateRadiusM} m del inicio <strong>y al detectar
+            movimiento</strong> (radio base {startEndRadiusM} m, ajustado por precisión GPS). Si ya
+            estás en la zona, empuja para arrancar.
             {distanceMetersToStart != null && (
               <>
                 {' '}

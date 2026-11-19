@@ -38,6 +38,8 @@ export function useGoProSession(
     onRemoteResume?: () => void
     /** REC en GoPro sin GPS activo → arranca grabación de ubicaciones */
     onRemoteStartRecording?: () => void
+    /** STOP en GoPro tras cruzar la meta → descargar vídeo */
+    onRemoteStopRecording?: () => void
   },
 ) {
   const [state, setState] = useState<GoProConnectionState>('idle')
@@ -58,7 +60,7 @@ export function useGoProSession(
   const encodingUnsubRef = useRef<(() => void) | null>(null)
   const lastAppShutterAtRef = useRef(0)
   const shutterStartedAtRef = useRef(0)
-  const shutterEndedAtRef = useRef(0)
+  const shutterEndedAtRef = useRef<number | null>(null)
   const clipWindowsRef = useRef<GoProClipWindow[]>([])
   const lastEncodingRef = useRef(false)
   const remoteCbsRef = useRef(options)
@@ -113,6 +115,8 @@ export function useGoProSession(
       }
     } else if (p.gpsRecording && !p.gpsPaused) {
       remoteCbsRef.current?.onRemotePause?.()
+    } else if (p.finishCrossed) {
+      remoteCbsRef.current?.onRemoteStopRecording?.()
     }
   }, [noteEncodingTransition])
 
@@ -156,7 +160,7 @@ export function useGoProSession(
   const beginRideSession = useCallback(() => {
     clipWindowsRef.current = []
     shutterStartedAtRef.current = 0
-    shutterEndedAtRef.current = 0
+    shutterEndedAtRef.current = null
     lastEncodingRef.current = false
     setClipCount(0)
   }, [])
@@ -216,6 +220,7 @@ export function useGoProSession(
         gpsPaused: phase.gpsPaused,
         startGateCrossed: phase.startGateCrossed,
         hasPublishedGates: phase.hasPublishedGates,
+        finishCrossed: phase.finishCrossed,
       }).catch(() => {})
       return
     }
@@ -225,6 +230,7 @@ export function useGoProSession(
     phase.gpsPaused,
     phase.startGateCrossed,
     phase.hasPublishedGates,
+    phase.finishCrossed,
     syncShutter,
   ])
 
@@ -393,7 +399,11 @@ export function useGoProSession(
     setState('idle')
   }, [])
 
-  const importClips = useCallback(async (rideSessionId: string, attemptId?: string | null) => {
+  const importClips = useCallback(async (
+    rideSessionId: string,
+    attemptId?: string | null,
+    onProgress?: (phase: 'download' | 'save', current: number, total: number) => void,
+  ) => {
     if (!connectedRef.current) return []
     setBusy(true)
     const wins = clipWindowsRef.current
@@ -415,6 +425,8 @@ export function useGoProSession(
         attemptId,
         sinceEpochMs: since,
         untilEpochMs: until,
+        videoGpsOffsetMs: 0,
+        onProgress,
       })
     } catch (e) {
       setError(errMessage(e, 'No se pudieron descargar los clips de la GoPro'))
@@ -425,6 +437,17 @@ export function useGoProSession(
   }, [])
 
   const getShutterStartedAtMs = useCallback(() => shutterStartedAtRef.current, [])
+  const getShutterEndedAtMs = useCallback(() => shutterEndedAtRef.current, [])
+
+  const restoreClipWindows = useCallback(
+    (windows: Array<{ startedAtMs: number; endedAtMs: number | null }>, startedAt: number, endedAt: number | null) => {
+      clipWindowsRef.current = windows.map((w) => ({ ...w }))
+      shutterStartedAtRef.current = startedAt
+      shutterEndedAtRef.current = endedAt
+      setClipCount(windows.filter((w) => w.endedAtMs != null).length)
+    },
+    [],
+  )
 
   const getVideoGpsOffsetMs = useCallback(
     (gpsT0EpochMs: number) => computeVideoGpsOffsetMs(shutterStartedAtRef.current, gpsT0EpochMs),
@@ -459,8 +482,10 @@ export function useGoProSession(
     importClips,
     beginRideSession,
     getShutterStartedAtMs,
+    getShutterEndedAtMs,
     getVideoGpsOffsetMs,
     getClipWindows,
+    restoreClipWindows,
     isConnected: Boolean(device) && (state === 'ready' || state === 'recording'),
   }
 }

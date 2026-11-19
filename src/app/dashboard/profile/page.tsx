@@ -16,6 +16,7 @@ import { PreferredRoutes } from '@/components/profile/PreferredRoutes'
 import { RiderStatsPanel } from '@/components/profile/RiderStatsPanel'
 import { createSquareMapIconPng, MAP_ICON_MAP_SIZE } from '@/lib/mapIconFromImage'
 import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import {
@@ -591,7 +592,11 @@ export default function ProfilePage() {
       }
     >
       {isLoading ? (
-        <PageLoadingShimmer label={p.loading} />
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-40 w-full rounded-2xl" />
+          <Skeleton className="h-32 w-full rounded-2xl" />
+        </div>
       ) : (
         <>
         <UserHeader

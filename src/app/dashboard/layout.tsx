@@ -28,7 +28,7 @@ export default function DashboardLayout({
             <DashboardRiderCoreLazy />
             <SyncManagerInit />
             <LiveRideResume />
-            <main className="flex-1 flex flex-col min-h-0 relative z-[1]">
+            <main id="main-content" className="flex-1 flex flex-col min-h-0 relative z-[1]">
               <DashboardPageTransition>
                 <DashboardMainScrollPadding>{children}</DashboardMainScrollPadding>
               </DashboardPageTransition>

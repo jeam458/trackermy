@@ -8,6 +8,7 @@ import { RouteFlowStickyHeader } from '@/components/routes/RouteFlowStickyHeader
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { mapPointsFromAttemptGpsJson } from '@/lib/routeAttemptInsert'
 import { buildRecordedTrackRows } from '@/lib/recordedTrackOverviewRows'
@@ -506,8 +507,11 @@ function AttemptStatsInner() {
       }
     >
       {loading ? (
-        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
-          <BrandLogoLoader label="Cargando estadísticas..." compact showRing />
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-40 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
+          <Skeleton className="h-32 w-full rounded-2xl" />
         </div>
       ) : error || !attempt ? (
         <p className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-200">

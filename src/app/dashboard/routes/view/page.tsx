@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { Suspense, useState, useEffect, useMemo, useCallback, type ComponentType } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { normalizeRouteViewFrom, resolveRouteViewBackHref } from '@/lib/routeViewNavigation'
+import { readHistory, writeHistory, clearHistory } from '@/lib/dashboard/navigationHistory'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { SupabaseRouteRepository } from '@/core/infrastructure/repositories/SupabaseRouteRepository'
 import type { Route as DomainRoute } from '@/core/domain/Route'
@@ -25,6 +26,7 @@ import {
   EyeOff,
 } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import {
   DashboardAppTopBar,
   DashboardAppTopBarHeading,
@@ -220,7 +222,21 @@ function RouteDashboardContent() {
   )
 
   const goBack = useCallback(() => {
-    router.replace(explicitBackHref ?? '/dashboard/routes')
+    const path = typeof window !== 'undefined' ? window.location.pathname : ''
+    const search = typeof window !== 'undefined' ? window.location.search : ''
+    const fullPath = search ? `${path}?${search}` : path
+    const history = readHistory()
+    if (history.length > 0 && history[history.length - 1] === fullPath) {
+      history.pop()
+    }
+    const prev = history[history.length - 1]
+    if (prev) {
+      writeHistory(history)
+      router.replace(prev)
+    } else {
+      clearHistory()
+      router.replace(explicitBackHref ?? '/dashboard/routes')
+    }
   }, [explicitBackHref, router])
   const [route, setRoute] = useState<RouteData | null>(null)
   const [domainRoute, setDomainRoute] = useState<DomainRoute | null>(null)
@@ -614,8 +630,10 @@ function RouteDashboardContent() {
       }
     >
       {loading ? (
-        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
-          <BrandLogoLoader label="Cargando ruta..." compact showRing />
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-48 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
         </div>
       ) : error || !route ? (
         <div className="flex min-h-[min(40vh,320px)] flex-col items-center justify-center py-12 text-center">

@@ -347,6 +347,61 @@ export function useSquadSession(options?: {
     [applyCard, refreshLobby, sessionId, userId]
   )
 
+  const kickMember = useCallback(async (userId: string) => {
+    const card = readOfflineSquadCard()
+    const sid = card?.serverSessionId ?? sessionId
+    if (!sid) return
+    setLoading(true)
+    setError(null)
+    try {
+      if (isDeviceOffline()) {
+        // Offline: can't kick from server, just remove from local lobby view
+        if (lobby) {
+          setLobby({
+            ...lobby,
+            members: lobby.members.filter((m) => m.user_id !== userId),
+          })
+        }
+        return
+      }
+      const { kickSquadMember } = await import('@/lib/squad/squadSessionService')
+      await kickSquadMember(sid, userId)
+      await refreshLobby(sid)
+    } catch (e) {
+      if (!isNetworkFailure(e)) {
+        setError(squadErrorMessage(e, 'No se pudo expulsar al miembro.'))
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [applyCard, lobby, refreshLobby, sessionId])
+
+  const pauseSession = useCallback(async () => {
+    const card = readOfflineSquadCard()
+    const sid = card?.serverSessionId ?? sessionId
+    if (!sid) return
+    try {
+      await updateStatus('paused')
+    } catch (e) {
+      if (!isNetworkFailure(e)) {
+        setError(squadErrorMessage(e, 'No se pudo pausar el squad.'))
+      }
+    }
+  }, [sessionId, updateStatus])
+
+  const resumeSession = useCallback(async () => {
+    const card = readOfflineSquadCard()
+    const sid = card?.serverSessionId ?? sessionId
+    if (!sid) return
+    try {
+      await updateStatus('recording')
+    } catch (e) {
+      if (!isNetworkFailure(e)) {
+        setError(squadErrorMessage(e, 'No se pudo reanudar el squad.'))
+      }
+    }
+  }, [sessionId, updateStatus])
+
   const attachAttempt = useCallback(async (attemptId: string) => {
     const card = readOfflineSquadCard()
     if (card) {
@@ -416,8 +471,11 @@ export function useSquadSession(options?: {
     leaveSession,
     refreshLobby,
     updateStatus,
+    pauseSession,
+    resumeSession,
     attachAttempt,
     rememberUnsyncedRide,
     noteRideMedia,
+    kickMember,
   }
 }

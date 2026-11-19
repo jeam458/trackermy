@@ -23,6 +23,8 @@ import {
   Menu,
 } from 'lucide-react'
 import { PageLoadingShimmer } from '@/components/ui/PageLoadingShimmer'
+import { EmptyState } from '@/components/ui/EmptyState'
+import { RouteCardSkeleton } from '@/components/ui/Skeleton'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
 import {
   DashboardAppTopBar,
@@ -110,7 +112,7 @@ function RouteCard({
   const [showMenu, setShowMenu] = useState(false)
 
   return (
-    <div className="overflow-hidden rounded-[1.5rem] border border-gdh-brand/25 bg-gdh-card shadow-lg">
+    <div className="overflow-hidden rounded-[1.5rem] border border-gdh-brand/25 bg-gdh-card shadow-lg transition-all duration-200 hover:border-gdh-brand/40 hover:shadow-xl hover:-translate-y-0.5">
       {/* Header con vista previa (imagen / GIF / clip) o placeholder */}
       <div className="relative h-32 overflow-hidden bg-gradient-to-br from-gdh-brand/25 via-gdh-card to-gdh-brand-highlight/20">
         {route.previewMediaUrl ? (
@@ -218,14 +220,14 @@ function RouteCard({
             <div className="mb-1 flex items-center justify-center gap-1 text-gdh-brand-highlight">
               <TrendingUp size={14} />
             </div>
-            <p className="text-sm font-bold text-white">{route.distanceKm.toFixed(2)}</p>
+            <p className="text-sm font-bold text-white tabular-nums">{route.distanceKm.toFixed(2)}</p>
             <p className="text-xs text-slate-400">km</p>
           </div>
           <div className="border-l border-white/10 text-center">
             <div className="mb-1 flex items-center justify-center gap-1 text-gdh-brand">
               <Mountain size={14} />
             </div>
-            <p className="text-sm font-bold text-white">
+            <p className="text-sm font-bold text-white tabular-nums">
               {route.elevationGainM ? `+${route.elevationGainM.toFixed(0)}` : '-'}
             </p>
             <p className="text-xs text-slate-400">m ↑</p>
@@ -496,7 +498,11 @@ export default function RoutesPage() {
       }
     >
       {!user || isLoading ? (
-        <PageLoadingShimmer label="Cargando rutas…" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <RouteCardSkeleton key={i} />
+          ))}
+        </div>
       ) : (
       <main>
         {error ? (
@@ -504,15 +510,11 @@ export default function RoutesPage() {
             <p className="text-red-400">{error}</p>
           </div>
         ) : routes.length === 0 ? (
-          <div className="text-center py-20">
-            <MapPin className="mx-auto text-gray-600 mb-4" size={64} />
-            <h2 className="text-xl font-semibold text-white mb-2">
-              No tienes rutas creadas
-            </h2>
-            <p className="text-gray-400 mb-6">
-              Crea tu primera ruta dibujándola en el mapa o grabándola en tiempo real
-            </p>
-            <div className="flex items-center justify-center">
+          <EmptyState
+            icon={<MapPin size={24} />}
+            title="No tienes rutas creadas"
+            description="Crea tu primera ruta dibujándola en el mapa o grabándola en tiempo real"
+            action={
               <Link
                 href="/dashboard/routes/create"
                 className="px-6 py-3 rounded-xl border border-gdh-brand/30 bg-gdh-brand/20 text-white hover:bg-gdh-brand/30 transition-colors flex items-center gap-2 font-semibold"
@@ -520,8 +522,8 @@ export default function RoutesPage() {
                 <Plus size={20} />
                 Crear Ruta
               </Link>
-            </div>
-          </div>
+            }
+          />
         ) : (
           <>
             {duplicateGroups.length > 0 ? (
@@ -537,7 +539,10 @@ export default function RoutesPage() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setUnifyGroup(group)}
+                      onClick={() => {
+                        setMapPreviewRoute(null)
+                        setUnifyGroup(group)
+                      }}
                       className="rounded-lg bg-[#1E6296] px-3 py-2 text-sm font-semibold text-white"
                     >
                       Unificar

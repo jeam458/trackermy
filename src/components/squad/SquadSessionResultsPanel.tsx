@@ -6,6 +6,7 @@ import { Trophy, Users } from 'lucide-react'
 import { fetchSquadSessionResults } from '@/lib/squad/squadSessionService'
 import type { SquadSessionResultRow } from '@/lib/squad/types'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { cn } from '@/lib/utils'
 import { formatRideDuration } from '@/lib/formatRideDuration'
 
@@ -61,9 +62,10 @@ export function SquadSessionResultsPanel({ sessionId, currentUserId, currentAtte
 
   if (loading) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-gdh-card p-4 flex items-center gap-3 text-slate-400">
-        <BrandSpinner size={20} />
-        <span className="text-sm">Cargando comparación del squad…</span>
+      <section className="rounded-2xl border border-white/10 bg-gdh-card p-4 space-y-2">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
       </section>
     )
   }

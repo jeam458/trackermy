@@ -6,6 +6,11 @@ function safeFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 120) || 'clip.mp4'
 }
 
+/**
+ * Sube solo la miniatura (poster) del clip a Supabase Storage.
+ * El vídeo completo se mantiene en el dispositivo (IndexedDB).
+ * Esto evita llenar el almacenamiento de Supabase con vídeos grandes.
+ */
 export async function uploadGoProClipToAttempt(params: {
   userId: string
   attemptId: string
@@ -13,56 +18,41 @@ export async function uploadGoProClipToAttempt(params: {
   videoGpsOffsetMs: number
   sortOrder?: number
   setAsPrimary?: boolean
-}): Promise<string> {
-  const res = await fetch(params.clip.webSrc)
-  if (!res.ok) throw new Error('No se pudo leer el clip local de la GoPro.')
-  const blob = await res.blob()
-  const contentType = blob.type || 'video/mp4'
-  const uploadFile = new File([blob], params.clip.name || 'gopro.mp4', { type: contentType })
-
+}): Promise<string | null> {
   const supabase = createClient()
-  const path = `${params.userId}/${params.attemptId}/${Date.now()}-gopro-${safeFileName(uploadFile.name)}`
-  const { error: upErr } = await supabase.storage.from('attempt-media').upload(path, uploadFile, {
-    upsert: false,
-    contentType,
-  })
-  if (upErr) throw upErr
 
-  const {
-    data: { publicUrl },
-  } = supabase.storage.from('attempt-media').getPublicUrl(path)
+  // Generar y subir solo el poster (thumbnail) — no el vídeo completo.
+  let posterUrl: string | null = null
+  let previewUrl: string | null = null
 
-  const { posterUrl, previewUrl } = await uploadVideoGalleryAssets({
-    supabase,
-    userId: params.userId,
-    attemptId: params.attemptId,
-    videoSrc: blob,
-    nameStem: `gopro-${safeFileName(uploadFile.name)}`,
-  })
+  try {
+    const { posterUrl: pUrl, previewUrl: prUrl } = await uploadVideoGalleryAssets({
+      supabase,
+      userId: params.userId,
+      attemptId: params.attemptId,
+      videoSrc: params.clip.webSrc,
+      nameStem: `gopro-${safeFileName(params.clip.name)}`,
+    })
+    posterUrl = pUrl
+    previewUrl = prUrl
+  } catch (e) {
+    console.warn('GoPro: no se pudo generar poster/preview', e)
+  }
 
-  const sortOrder = params.sortOrder ?? 0
+  // Guardar metadata en route_attempt_media (sin public_url del vídeo completo).
   const { error: insErr } = await supabase.from('route_attempt_media').insert({
     attempt_id: params.attemptId,
     user_id: params.userId,
-    public_url: publicUrl,
+    public_url: null, // Vídeo completo solo en dispositivo local.
     kind: 'video',
-    sort_order: sortOrder,
+    sort_order: params.sortOrder ?? 0,
     poster_url: posterUrl,
     preview_url: previewUrl,
   })
   if (insErr) throw insErr
 
-  if (params.setAsPrimary !== false && sortOrder === 0) {
-    const { error: attErr } = await supabase
-      .from('route_attempts')
-      .update({
-        video_url: publicUrl,
-        video_gps_offset_ms: params.videoGpsOffsetMs,
-      })
-      .eq('id', params.attemptId)
-      .eq('user_id', params.userId)
-    if (attErr) throw attErr
-  }
+  // No actualizar video_url en route_attempts (el vídeo está solo en el dispositivo).
+  // El replay/reel no funcionará para vídeos GoPro (trade-off aceptado).
 
-  return publicUrl
+  return posterUrl
 }

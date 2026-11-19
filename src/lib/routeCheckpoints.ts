@@ -8,6 +8,7 @@ import {
   ROUTE_CHECKPOINT_MIN_FRACTION_FOR_FINISH,
   ROUTE_CHECKPOINT_RADIUS_M,
   ROUTE_CHECKPOINT_RADIUS_MAX_M,
+  ROUTE_ATTEMPT_CP_MIN_TIME_MS,
 } from '@/lib/routeAttemptConstants'
 import { haversineMeters } from '@/lib/gpsRecordingMath'
 import {
@@ -112,6 +113,8 @@ export type RouteCheckpointTracker = {
     accuracyM?: number | null
     speedMps?: number | null
     startGateCrossed: boolean
+    /** Timestamp del fix (para validación de tiempo mínimo entre CPs). */
+    timestamp?: Date
   }) => RouteCheckpointPushResult
 }
 
@@ -129,6 +132,7 @@ export function createRouteCheckpointTracker(
   let tipEs: string | null = null
   let lastArclengthM = 0
   let lastSpeedMps: number | null = null
+  let lastCpCrossingMs: number | null = null
 
   const minRequired = Math.max(
     1,
@@ -182,6 +186,7 @@ export function createRouteCheckpointTracker(
       }
 
       const radius = effectiveCheckpointRadiusM(sample.accuracyM)
+      const nowMs = sample.timestamp ? sample.timestamp.getTime() : Date.now()
       while (nextIndex < checkpoints.length) {
         const cp = checkpoints[nextIndex]!
         const alongReached =
@@ -191,13 +196,22 @@ export function createRouteCheckpointTracker(
         const nearCp =
           haversineMeters(sample.latitude, sample.longitude, cp.latitude, cp.longitude) <=
           radius
+        // Requerir que el rider esté en el corredor (no solo cerca en línea recta).
+        const inCorridor = snap != null && snap.distanceToPathM <= radius * 1.4
+
+        // Tiempo mínimo entre CPs: evita trampas de velocidad.
+        const timeOk =
+          lastCpCrossingMs == null ||
+          nowMs - lastCpCrossingMs >= ROUTE_ATTEMPT_CP_MIN_TIME_MS
 
         // Orden: solo el siguiente CP. No se puede “saltar” a uno posterior.
-        if (!alongReached && !nearCp) break
+        if ((!alongReached || !inCorridor) && !nearCp) break
+        if (!timeOk) break
 
         lastCrossed = cp
         tipEs = strategyTipForCheckpoint(cp, checkpoints.length)
         justCrossed = cp
+        lastCpCrossingMs = nowMs
         nextIndex += 1
       }
 

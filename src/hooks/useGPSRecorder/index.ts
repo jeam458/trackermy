@@ -60,6 +60,7 @@ import {
 import {
   createRideRouteVectorTracker,
   type RideRouteVectorTracker,
+  type SerializedTrackerState,
 } from '@/lib/rideRouteVectorTracker'
 import {
   closeOpenPauseIntervals,
@@ -67,6 +68,16 @@ import {
   startPauseInterval,
 } from '@/lib/recordingPauseIntervals'
 import { effectiveGateRadiusM } from '@/lib/routeAttemptValidation'
+import {
+  createStartGateMotionState,
+  pushStartGateMotionSample,
+  type StartGateMotionState,
+} from '@/lib/startGateMotion'
+import {
+  computeSpeedDistribution,
+  dynamicFallMinPeakSpeed,
+  dynamicFallMaxSpeed,
+} from '@/lib/routeValidationDynamic'
 import type { MapPoint, RecordingOptions, RecordingState, StopRecordingOptions, UseGPSRecorderReturn, RouteAttemptGatesConfig, RecordingStopReason, RecordingPauseInterval } from './types'
 import { DEFAULT_OPTIONS } from './defaults'
 import { calculateSpeed, mergeClosingFix } from './utils'
@@ -109,6 +120,7 @@ export function useGPSRecorder(
   const [routeAttemptGateTiming, setRouteAttemptGateTiming] =
     useState<RouteAttemptGateTiming | null>(null)
   const [startGateCrossed, setStartGateCrossed] = useState(false)
+  const [finishCrossed, setFinishCrossed] = useState(false)
   const [recordingPauseIntervals, setRecordingPauseIntervals] = useState<RecordingPauseInterval[]>([])
   const [lastStopReason, setLastStopReason] = useState<RecordingStopReason | null>(null)
 
@@ -125,6 +137,7 @@ export function useGPSRecorder(
   )
   /** Velocidad implícita (m/s) del último segmento aceptado; para aceptar por cambio de ritmo */
   const lastSegmentSpeedMpsRef = useRef<number | null>(null)
+  const speedSamplesRef = useRef<number[]>([])
   /** Rumbo (°) del tramo que llega al último punto aceptado; para aceptar por curva */
   const lastSegmentBearingRef = useRef<number | null>(null)
   const pointsRef = useRef<MapPoint[]>([])
@@ -160,11 +173,30 @@ export function useGPSRecorder(
   const routeGateSegmentsRef = useRef<HmmSegment[]>([])
   const liveHmmBufferRef = useRef<Array<{ latitude: number; longitude: number }>>([])
   const offRouteTrackerRef = useRef<RideRouteVectorTracker | null>(null)
+
+  const getTrackerState = useCallback((): SerializedTrackerState | null => {
+    return offRouteTrackerRef.current?.serialize() ?? null
+  }, [])
+
+  const restoreTrackerState = useCallback((state: SerializedTrackerState | null) => {
+    if (state && offRouteTrackerRef.current) {
+      offRouteTrackerRef.current.restore(state)
+    }
+  }, [])
   const checkpointTrackerRef = useRef<RouteCheckpointTracker | null>(null)
   const onCheckpointCrossedRef = useRef(opts.onCheckpointCrossed)
   onCheckpointCrossedRef.current = opts.onCheckpointCrossed
   const offRouteAbortTriggeredRef = useRef(false)
   const startGateCrossedRef = useRef(false)
+  const finishCrossedRef = useRef(false)
+  const startGateMotionStateRef = useRef<StartGateMotionState>(createStartGateMotionState(null))
+  const gatePhaseDataRef = useRef<{
+    radiusM: number
+    dS: number
+    speedEarly: number | null
+    motionResult: ReturnType<typeof pushStartGateMotionSample>
+    prev: { latitude: number; longitude: number; timestamp: Date; distM: number; speed?: number } | null
+  } | null>(null)
   const recordingPauseIntervalsRef = useRef<RecordingPauseInterval[]>([])
   const prevStartGateSampleRef = useRef<
     (GateTimingPoint & { distM: number; timestamp: Date }) | null
@@ -218,6 +250,9 @@ export function useGPSRecorder(
   useEffect(() => {
     startGateCrossedRef.current = startGateCrossed
   }, [startGateCrossed])
+  useEffect(() => {
+    finishCrossedRef.current = finishCrossed
+  }, [finishCrossed])
   useEffect(() => {
     recordingPauseIntervalsRef.current = recordingPauseIntervals
   }, [recordingPauseIntervals])
@@ -376,6 +411,29 @@ export function useGPSRecorder(
             : null
         const speedEarly = mergeSpeedReadingsMps(derivedMpsEarly, deviceSpeedMps ?? null)
 
+        // Detector dinámico de movimiento: se alimenta con cada fix (incluso
+        // los que luego el filtro de aceptación rechace) para estimar el
+        // ruido GPS real y el umbral de movimiento.
+        const motionResult = pushStartGateMotionSample(
+          startGateMotionStateRef.current,
+          { latitude, longitude, timestamp, deviceSpeedMps: deviceSpeedMps ?? null },
+          Date.now()
+        )
+        startGateMotionStateRef.current = motionResult.state
+
+        if (process.env.NODE_ENV === 'development') {
+          // eslint-disable-next-line no-console
+          console.debug('[startGateMotion]', {
+            noiseFloorMps: motionResult.noiseFloorMps?.toFixed(2),
+            thresholdMps: motionResult.thresholdMps.toFixed(2),
+            speedMps: motionResult.speedMps?.toFixed(2),
+            confirmed: motionResult.confirmed,
+            streak: motionResult.state.streak,
+            dS: dS.toFixed(1),
+            radiusM: radiusM.toFixed(1),
+          })
+        }
+
         const sample: GateTimingPoint & { distM: number } = {
           latitude,
           longitude,
@@ -384,45 +442,27 @@ export function useGPSRecorder(
           speed: speedEarly ?? undefined,
         }
         const prev = prevStartGateSampleRef.current
-        let crossingEpochMs: number | null = null
-        if (prev && prev.distM > radiusM && dS <= radiusM) {
-          crossingEpochMs = interpolateGateCrossingEpochMs(
-            {
-              latitude: prev.latitude,
-              longitude: prev.longitude,
-              timestamp: prev.timestamp,
-              distM: prev.distM,
-              speed: prev.speed ?? undefined,
-            },
-            sample,
-            radiusM
-          )
-        } else if (!prev && dS <= radiusM) {
-          crossingEpochMs = extrapolateStartCrossingFromInsideEpochMs(sample, radiusM)
+
+        // Guardar datos de fase para evaluar el gate DESPUÉS del filtro de
+        // aceptación (así un fix rechazado no puede arrancar el cronómetro).
+        gatePhaseDataRef.current = {
+          radiusM,
+          dS,
+          speedEarly,
+          motionResult,
+          prev: prev ? { ...prev } : null,
         }
+
         prevStartGateSampleRef.current = { ...sample, timestamp }
 
-        if (crossingEpochMs == null) {
+        // Si el movimiento aún no se ha confirmado, no hay gate: esperar.
+        // (El punto no se commitea mientras se espera el gate.)
+        if (!motionResult.confirmed) {
           return
         }
 
-        awaitingStartGateRef.current = false
-        setAwaitingStartGate(false)
-        const armed = recordingArmedWallMsRef.current ?? crossingEpochMs
-        const offsets = computeStartGateOffsets(armed, crossingEpochMs)
-        const startTiming: RouteAttemptGateTiming = {
-          ...offsets,
-          finishApproachMs: null,
-        }
-        routeAttemptGateTimingRef.current = startTiming
-        setRouteAttemptGateTiming(startTiming)
-        startGateCrossedRef.current = true
-        setStartGateCrossed(true)
-        elapsedAnchorEpochMsRef.current = crossingEpochMs
-        elapsedWallDisplayRef.current = 0
-        setStartTime(new Date(crossingEpochMs))
-        setElapsedTime(0)
-        startElapseTimer()
+        // El gate se evalúa después del filtro de aceptación (ver abajo).
+        // Aquí solo nos aseguramos de que el movimiento está confirmado.
       } else if (gates) {
         setDistanceMetersToStart(
           haversineMeters(
@@ -460,6 +500,9 @@ export function useGPSRecorder(
         setMaxSessionSpeedMps((prev) =>
           prev == null ? displayMps : Math.max(prev, displayMps)
         )
+        // Acumular para umbrales dinámicos de validación.
+        speedSamplesRef.current.push(displayMps)
+        if (speedSamplesRef.current.length > 200) speedSamplesRef.current.shift()
       }
 
       const { accept, reason, nextSegment } = evaluateGpsRecordingSample(
@@ -474,6 +517,90 @@ export function useGPSRecorder(
 
       if (!accept) {
         console.log(`Punto rechazado: ${reason}`)
+        return
+      }
+
+      // Evaluar el gate de salida DESPUÉS del filtro de aceptación, para que
+      // un fix rechazado (spike, baja precisión) no pueda arrancar el cronómetro.
+      if (gates && awaitingStartGateRef.current && gatePhaseDataRef.current) {
+        const phase = gatePhaseDataRef.current
+        gatePhaseDataRef.current = null
+        const { radiusM, dS, motionResult } = phase
+        const prev = phase.prev
+
+        if (motionResult.confirmed) {
+          let crossingEpochMs: number | null = null
+          if (prev && prev.distM > radiusM && dS <= radiusM) {
+            // Caso A: venía de fuera → entra. Interpolación geométrica.
+            crossingEpochMs = interpolateGateCrossingEpochMs(
+              {
+                latitude: prev.latitude,
+                longitude: prev.longitude,
+                timestamp: prev.timestamp,
+                distM: prev.distM,
+                speed: prev.speed ?? undefined,
+              },
+              {
+                latitude,
+                longitude,
+                timestamp,
+                distM: dS,
+                speed: phase.speedEarly ?? undefined,
+              },
+              radiusM
+            )
+          } else if (!prev && dS <= radiusM) {
+            // Caso B: ya dentro al armar.
+            if (
+              motionResult.speedMps != null &&
+              motionResult.speedMps >= motionResult.thresholdMps
+            ) {
+              // Rider venía rodando → extrapolación con velocidad real.
+              crossingEpochMs = extrapolateStartCrossingFromInsideEpochMs(
+                {
+                  latitude,
+                  longitude,
+                  timestamp,
+                  distM: dS,
+                  speed: phase.speedEarly ?? undefined,
+                },
+                radiusM
+              )
+            } else {
+              // Rider estaba parado → sin retro-dateo.
+              crossingEpochMs =
+                motionResult.state.motionDetectedAtMs ?? timestamp.getTime()
+            }
+          } else if (prev && prev.distM <= radiusM && dS <= radiusM) {
+            // Ambos dentro → arranque en el momento del movimiento confirmado.
+            crossingEpochMs =
+              motionResult.state.motionDetectedAtMs ?? timestamp.getTime()
+          }
+
+          if (crossingEpochMs != null) {
+            awaitingStartGateRef.current = false
+            setAwaitingStartGate(false)
+            const armed = recordingArmedWallMsRef.current ?? crossingEpochMs
+            const offsets = computeStartGateOffsets(armed, crossingEpochMs)
+            const startTiming: RouteAttemptGateTiming = {
+              ...offsets,
+              finishApproachMs: null,
+            }
+            routeAttemptGateTimingRef.current = startTiming
+            setRouteAttemptGateTiming(startTiming)
+            startGateCrossedRef.current = true
+            setStartGateCrossed(true)
+            elapsedAnchorEpochMsRef.current = crossingEpochMs
+            elapsedWallDisplayRef.current = 0
+            setStartTime(new Date(crossingEpochMs))
+            setElapsedTime(0)
+            startElapseTimer()
+          }
+        }
+      }
+
+      // Si seguimos esperando el gate (no disparó), no commitear punto.
+      if (gates && awaitingStartGateRef.current) {
         return
       }
 
@@ -717,18 +844,28 @@ export function useGPSRecorder(
         ) {
           finishAutoStopDoneRef.current = true
           setLastStopReason('finish_auto')
+
+          // Terminar el recorrido automáticamente en la meta, con precisión.
+          // GPS y cronómetro se detienen; la GoPro puede seguir grabando.
+          setFinishCrossed(true)
+          fallAbortTriggeredRef.current = true
+          offRouteAbortTriggeredRef.current = true
           queueMicrotask(() => {
-            void stopRecordingRef.current?.({ stopReason: 'finish_auto' })
+            void stopRecordingRef.current?.({ flushLastFix: false, stopReason: 'finish_auto' })
           })
         } else if (
           !fallAbortTriggeredRef.current &&
           startGateCrossedRef.current
         ) {
+          // Umbrales dinámicos basados en la distribución de velocidad del rider.
+          const speedDist = computeSpeedDistribution(speedSamplesRef.current)
           const fallPush = pushFallSample(fallDetectorRef.current, {
             speedMps: speedNow,
             distanceToEndM: dEnd,
             radiusM: finishRadius,
             startGateCrossed: true,
+            dynamicMinPeakSpeedMps: dynamicFallMinPeakSpeed(speedDist),
+            dynamicMaxSpeedMps: dynamicFallMaxSpeed(speedDist),
           })
           fallDetectorRef.current = fallPush.state
           if (fallPush.fell) {
@@ -895,6 +1032,8 @@ export function useGPSRecorder(
       setAwaitingStartGate(true)
       setRouteAttemptOffRoute(false)
       setStartGateCrossed(false)
+      setFinishCrossed(false)
+      finishCrossedRef.current = false
       offRouteTrackerRef.current?.reset()
       checkpointTrackerRef.current?.reset()
       setCheckpointStatus(checkpointTrackerRef.current?.getStatus() ?? null)
@@ -906,6 +1045,11 @@ export function useGPSRecorder(
       elapsedAnchorEpochMsRef.current = null
       routeAttemptGateTimingRef.current = null
       setRouteAttemptGateTiming(null)
+      // Inicializar detector dinámico de movimiento con el baseline del rider.
+      startGateMotionStateRef.current = createStartGateMotionState(
+        lastSegmentSpeedMpsRef.current ?? maxSessionSpeedMps ?? null
+      )
+      gatePhaseDataRef.current = null
     } else {
       const nowMs = Date.now()
       elapsedAnchorEpochMsRef.current = nowMs
@@ -925,8 +1069,11 @@ export function useGPSRecorder(
     liveHmmBufferRef.current = []
     offRouteTrackerRef.current?.reset()
     prevStartGateSampleRef.current = null
+    startGateMotionStateRef.current = createStartGateMotionState(null)
+    gatePhaseDataRef.current = null
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
+    speedSamplesRef.current = []
     arclengthAlongRefMRef.current = 0
     pathSnapValidRef.current = false
     lastRealGpsAtMsRef.current = Date.now()
@@ -954,6 +1101,8 @@ export function useGPSRecorder(
           awaitingStartGateRef.current = false
           recordingArmedWallMsRef.current = null
           elapsedAnchorEpochMsRef.current = null
+          startGateMotionStateRef.current = createStartGateMotionState(null)
+          gatePhaseDataRef.current = null
           return
         }
         if (!routeGatesRef.current) {
@@ -1049,7 +1198,9 @@ export function useGPSRecorder(
         setAwaitingStartGate(false)
         awaitingStartGateRef.current = false
         let timing = routeAttemptGateTimingRef.current
-        if (!skipRouteAttemptValidation && full.length > 0) {
+        // Si ya se cruzó la meta, el gate timing ya está calculado; no recalcular
+        // (evita que los puntos post-meta distorsionen el tiempo oficial).
+        if (!finishCrossedRef.current && !skipRouteAttemptValidation && full.length > 0) {
           timing = applyFinishGateTiming(full)
         }
         if (!skipRouteAttemptValidation && full.length > 0) {
@@ -1173,11 +1324,14 @@ export function useGPSRecorder(
     setCheckpointStatus(checkpointTrackerRef.current?.getStatus() ?? null)
     offRouteAbortTriggeredRef.current = false
     startGateCrossedRef.current = false
+    finishCrossedRef.current = false
+    setFinishCrossed(false)
     setRecordingPauseIntervals([])
     recordingPauseIntervalsRef.current = []
     setLastStopReason(null)
     lastSegmentSpeedMpsRef.current = null
     lastSegmentBearingRef.current = null
+    speedSamplesRef.current = []
     arclengthAlongRefMRef.current = 0
     pathSnapValidRef.current = false
     lastRealGpsAtMsRef.current = 0
@@ -1201,8 +1355,12 @@ export function useGPSRecorder(
       stoppingRef.current = false
       setAwaitingStartGate(snapshot.awaitingStartGate)
       awaitingStartGateRef.current = snapshot.awaitingStartGate
+      startGateMotionStateRef.current = createStartGateMotionState(null)
+      gatePhaseDataRef.current = null
       setStartGateCrossed(snapshot.startGateCrossed)
       startGateCrossedRef.current = snapshot.startGateCrossed
+      setFinishCrossed(snapshot.finishCrossed ?? false)
+      finishCrossedRef.current = snapshot.finishCrossed ?? false
       setRouteAttemptOffRoute(snapshot.offRoute)
       routeAttemptGateTimingRef.current = snapshot.gateTiming
       setRouteAttemptGateTiming(snapshot.gateTiming)
@@ -1210,10 +1368,15 @@ export function useGPSRecorder(
       setRecordingPauseIntervals(snapshot.pauses)
       recordingArmedWallMsRef.current = snapshot.startedAtMs
       elapsedWallDisplayRef.current = snapshot.elapsedSec
-      elapsedAnchorEpochMsRef.current = openPause ? null : Date.now() - snapshot.elapsedSec * 1000
+      elapsedAnchorEpochMsRef.current =
+        openPause || snapshot.finishCrossed ? null : Date.now() - snapshot.elapsedSec * 1000
       setElapsedTime(snapshot.elapsedSec)
       setStartTime(new Date(snapshot.startedAtMs))
-      if (!openPause && !snapshot.awaitingStartGate) startElapseTimer()
+      if (timerRef.current !== null) {
+        clearInterval(timerRef.current)
+        timerRef.current = null
+      }
+      if (!openPause && !snapshot.awaitingStartGate && !snapshot.finishCrossed) startElapseTimer()
       if (Capacitor.isNativePlatform()) {
         bindLiveGpsIngest(ingestPosition)
         void ensureLiveGps((msg) => setError(msg)).then(() => {
@@ -1335,6 +1498,7 @@ export function useGPSRecorder(
     distanceMetersToEnd,
     routeAttemptGateTiming,
     startGateCrossed,
+    finishCrossed,
     recordingPauseIntervals,
     lastStopReason,
     recordedDistanceM,
@@ -1347,6 +1511,8 @@ export function useGPSRecorder(
     exportPoints,
     adoptLiveRide,
     abandonLiveResume,
+    getTrackerState,
+    restoreTrackerState,
   }
 }
 

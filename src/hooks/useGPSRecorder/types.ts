@@ -1,4 +1,5 @@
 import type { LiveRideSnapshot } from '@/lib/liveRide/liveRideJournal'
+import type { SerializedTrackerState } from '@/lib/rideRouteVectorTracker'
 import type { RouteAttemptGateTiming } from '@/lib/routeAttemptGateTiming'
 import type { MapPathNode } from '@/lib/pathMapMatch'
 import type { RecordingPauseInterval } from '@/lib/recordingPauseIntervals'
@@ -89,6 +90,8 @@ export interface RecordingState {
   routeAttemptGateTiming: RouteAttemptGateTiming | null
   /** true tras cruzar la línea de salida en un intento sobre ruta publicada. */
   startGateCrossed: boolean
+  /** true tras cruzar la línea de meta: cronómetro congelado, GPS/GoPro siguen grabando. */
+  finishCrossed: boolean
   /** Intervalos de pausa manual (ciclocomputador). */
   recordingPauseIntervals: RecordingPauseInterval[]
   /** Motivo del último stop (manual, meta, fuera de ruta). */
@@ -121,6 +124,10 @@ export interface UseGPSRecorderReturn extends RecordingState {
   exportPoints: () => MapPoint[]
   /** Sigue una bajada que ya está en la base local (tras bloquear o cerrar la app). */
   adoptLiveRide: (snapshot: LiveRideSnapshot) => void
+  /** Serializa el estado del tracker de ruta (crash recovery). */
+  getTrackerState: () => SerializedTrackerState | null
+  /** Restaura el estado del tracker de ruta (crash recovery). */
+  restoreTrackerState: (state: SerializedTrackerState | null) => void
   /** El aviso de bajada en curso no correspondía a una sesión válida. */
   abandonLiveResume: () => void
 }

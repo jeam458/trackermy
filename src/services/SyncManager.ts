@@ -11,6 +11,8 @@ import { GPSTrackProcessingService } from '@/core/application/CreateRouteUseCase
 import type { PerformanceMetrics } from '@/services/RoutePerformanceService'
 import { uploadStoredFreeRide } from '@/lib/saveRecordedFreeRide'
 import { releaseSyncSession, tryClaimSyncSession } from '@/lib/syncSessionClaim'
+import { listLocalRideClips, markLocalRideClipUploaded } from './gopro/localRideVideoStore'
+import { uploadGoProClipToAttempt } from './gopro/uploadGoProClipToAttempt'
 
 export type SyncStatus = 'idle' | 'syncing' | 'success' | 'error' | 'waiting'
 
@@ -600,6 +602,55 @@ class SyncManager {
 
     // Intentar sincronizar automáticamente
     await this.syncPendingData()
+
+    // Reintentar subida de clips GoPro pendientes.
+    void this.retryPendingGoProUploads()
+  }
+
+  /**
+   * Reintenta subir clips de GoPro que no se pudieron subir anteriormente.
+   */
+  private async retryPendingGoProUploads(): Promise<void> {
+    try {
+      const clips = await listLocalRideClips()
+      const pending = clips.filter((c) => !c.uploadedAt && c.attemptId)
+      if (pending.length === 0) return
+
+      const supabase = createClient()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      // Agrupar por attemptId.
+      const byAttempt = new Map<string, typeof pending>()
+      for (const clip of pending) {
+        const aid = clip.attemptId!
+        if (!byAttempt.has(aid)) byAttempt.set(aid, [])
+        byAttempt.get(aid)!.push(clip)
+      }
+
+      for (const [attemptId, attemptClips] of byAttempt) {
+        for (let i = 0; i < attemptClips.length; i++) {
+          const clip = attemptClips[i]!
+          try {
+            await uploadGoProClipToAttempt({
+              userId: user.id,
+              attemptId,
+              clip,
+              videoGpsOffsetMs: clip.videoGpsOffsetMs ?? 0,
+              sortOrder: i,
+              setAsPrimary: i === 0,
+            })
+            await markLocalRideClipUploaded(clip.id)
+          } catch (e) {
+            console.warn(`GoPro retry: clip ${clip.id} falló`, e)
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('GoPro retry: error al listar clips', e)
+    }
   }
 
   // Manejar cambio a offline

@@ -47,4 +47,6 @@ export type GoProRidePhase = {
   gpsPaused: boolean
   startGateCrossed: boolean
   hasPublishedGates: boolean
+  /** Tras cruzar la meta: la GoPro sigue grabando aunque el GPS se detenga. */
+  finishCrossed?: boolean
 }

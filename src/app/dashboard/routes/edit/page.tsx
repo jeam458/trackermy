@@ -23,6 +23,7 @@ import {
   ImagePlus,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import {
   DashboardAppTopBar,
   DashboardAppTopBarHeading,
@@ -520,9 +521,10 @@ function EditRoutePageInner() {
       }
     >
       {isLoading ? (
-        <div className="flex min-h-[min(50vh,400px)] flex-col items-center justify-center py-16 text-center">
-          <BrandSpinner className="mx-auto mb-4" size={40} />
-          <p className="text-gray-400">Cargando ruta...</p>
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-40 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
         </div>
       ) : !route ? (
         <p className="py-12 text-center text-slate-400">Ruta no encontrada.</p>

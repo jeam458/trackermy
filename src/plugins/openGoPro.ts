@@ -83,6 +83,7 @@ export type OpenGoProPlugin = {
     gpsPaused: boolean
     startGateCrossed: boolean
     hasPublishedGates: boolean
+    finishCrossed?: boolean
   }): Promise<void>
   addListener(
     eventName: 'encodingActive',

@@ -1,6 +1,9 @@
 import {
+  ROUTE_ATTEMPT_MAX_AVG_ACCURACY_M,
   ROUTE_ATTEMPT_MAX_OFF_ROUTE_CEILING_M,
   ROUTE_ATTEMPT_MAX_OFF_ROUTE_M,
+  ROUTE_ATTEMPT_MAX_PLAUSIBLE_SPEED_MPS,
+  ROUTE_ATTEMPT_OFF_ROUTE_SPEED_FACTOR,
   ROUTE_ATTEMPT_OFF_ROUTE_CONSECUTIVE_FIXES,
   ROUTE_ATTEMPT_START_END_RADIUS_MAX_M,
   ROUTE_ATTEMPT_START_END_RADIUS_M,
@@ -11,6 +14,7 @@ import {
   snapToPath,
   type MapPathNode,
 } from '@/lib/pathMapMatch'
+import { haversineMeters } from '@/lib/gpsRecordingMath'
 
 /** Radio efectivo partida/meta: base + fracción de CE95 (accuracy), acotado. */
 export function effectiveGateRadiusM(
@@ -44,7 +48,8 @@ export type OffRouteTracker = {
   /** Distancia perpendicular del fix crudo a la polilínea publicada. */
   push: (
     distanceToPathM: number,
-    accuracyM: number | null | undefined
+    accuracyM: number | null | undefined,
+    speedMps?: number | null
   ) => { offRoute: boolean; streak: number; thresholdM: number }
 }
 
@@ -57,8 +62,8 @@ export function createOffRouteTracker(
     reset() {
       streak = 0
     },
-    push(distanceToPathM, accuracyM) {
-      const thresholdM = effectiveOffRouteThresholdM(accuracyM, baseMaxM)
+    push(distanceToPathM, accuracyM, speedMps) {
+      const thresholdM = effectiveOffRouteThresholdM(accuracyM, baseMaxM) + ROUTE_ATTEMPT_OFF_ROUTE_SPEED_FACTOR * (speedMps ?? 0)
       if (distanceToPathM > thresholdM) {
         streak += 1
       } else {
@@ -127,4 +132,111 @@ export function validateRouteAttemptRawTrack(
   }
 
   return { ok: true, pathProgress }
+}
+
+export type RouteAttemptPlausibility = {
+  ok: boolean
+  message?: string
+  avgAccuracyM: number
+  maxSpeedMps: number
+  totalTimeSec: number
+  distanceM: number
+}
+
+/**
+ * Validación de plausibilidad temporal y de calidad GPS del intento.
+ * Detecta tiempos imposibles, velocidades excesivas y GPS de baja calidad.
+ */
+export function validateRouteAttemptPlausibility(
+  gpsPoints: Array<{ latitude: number; longitude: number; speed?: number | null; accuracy?: number | null; timestamp: Date }>,
+  referenceDistanceM: number,
+  opts: {
+    maxPlausibleSpeedMps?: number
+    maxAvgAccuracyM?: number
+  } = {}
+): RouteAttemptPlausibility {
+  const maxSpeed = opts.maxPlausibleSpeedMps ?? ROUTE_ATTEMPT_MAX_PLAUSIBLE_SPEED_MPS
+  const maxAcc = opts.maxAvgAccuracyM ?? ROUTE_ATTEMPT_MAX_AVG_ACCURACY_M
+
+  if (gpsPoints.length < 2) {
+    return { ok: false, message: 'Se requieren al menos 2 puntos GPS.', avgAccuracyM: 0, maxSpeedMps: 0, totalTimeSec: 0, distanceM: 0 }
+  }
+
+  // Distancia recorrida
+  let distanceM = 0
+  for (let i = 1; i < gpsPoints.length; i++) {
+    distanceM += haversineMeters(
+      gpsPoints[i - 1]!.latitude,
+      gpsPoints[i - 1]!.longitude,
+      gpsPoints[i]!.latitude,
+      gpsPoints[i]!.longitude
+    )
+  }
+
+  // Tiempo total
+  const totalTimeSec =
+    (gpsPoints[gpsPoints.length - 1]!.timestamp.getTime() - gpsPoints[0]!.timestamp.getTime()) / 1000
+
+  // Velocidad máxima por tramo
+  let maxSpeedMps = 0
+  for (let i = 1; i < gpsPoints.length; i++) {
+    const dt = (gpsPoints[i]!.timestamp.getTime() - gpsPoints[i - 1]!.timestamp.getTime()) / 1000
+    if (dt > 0) {
+      const d = haversineMeters(
+        gpsPoints[i - 1]!.latitude,
+        gpsPoints[i - 1]!.longitude,
+        gpsPoints[i]!.latitude,
+        gpsPoints[i]!.longitude
+      )
+      const v = d / dt
+      if (v > maxSpeedMps) maxSpeedMps = v
+    }
+    if (gpsPoints[i]!.speed != null && gpsPoints[i]!.speed! > maxSpeedMps) {
+      maxSpeedMps = gpsPoints[i]!.speed!
+    }
+  }
+
+  // Precisión media
+  const accuracies = gpsPoints.map((p) => p.accuracy).filter((a): a is number => a != null && Number.isFinite(a))
+  const avgAccuracyM = accuracies.length > 0 ? accuracies.reduce((a, b) => a + b, 0) / accuracies.length : 0
+
+  // Checks
+  if (maxSpeedMps > maxSpeed) {
+    return {
+      ok: false,
+      message: `Velocidad imposible: ${maxSpeedMps.toFixed(1)} m/s (máximo razonable ${maxSpeed} m/s).`,
+      avgAccuracyM,
+      maxSpeedMps,
+      totalTimeSec,
+      distanceM: distanceM,
+    }
+  }
+
+  if (avgAccuracyM > maxAcc && accuracies.length > 0) {
+    return {
+      ok: false,
+      message: `Calidad GPS insuficiente: precisión media ${avgAccuracyM.toFixed(0)} m (máximo ${maxAcc} m).`,
+      avgAccuracyM,
+      maxSpeedMps,
+      totalTimeSec,
+      distanceM: distanceM,
+    }
+  }
+
+  // Tiempo mínimo: distancia / velocidad máxima razonable
+  if (referenceDistanceM > 0 && totalTimeSec > 0) {
+    const minTimeSec = referenceDistanceM / maxSpeed
+    if (totalTimeSec < minTimeSec * 0.5) {
+      return {
+        ok: false,
+        message: `Tiempo imposible: ${totalTimeSec.toFixed(0)} s para ${referenceDistanceM.toFixed(0)} m (mínimo ${minTimeSec.toFixed(0)} s).`,
+        avgAccuracyM,
+        maxSpeedMps,
+        totalTimeSec,
+        distanceM: distanceM,
+      }
+    }
+  }
+
+  return { ok: true, avgAccuracyM, maxSpeedMps, totalTimeSec, distanceM: distanceM }
 }

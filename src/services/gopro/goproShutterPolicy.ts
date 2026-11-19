@@ -7,7 +7,10 @@ import type { GoProRidePhase } from './goproTypes'
  * - Pausa GPS: stop (nuevo clip al reanudar).
  */
 export function shouldGoProShutterBeActive(phase: GoProRidePhase): boolean {
-  if (!phase.gpsRecording || phase.gpsPaused) return false
+  if (phase.gpsPaused) return false
+  // Tras cruzar la meta, la GoPro sigue grabando aunque el GPS se haya detenido.
+  if (phase.finishCrossed) return phase.startGateCrossed
+  if (!phase.gpsRecording) return false
   if (phase.hasPublishedGates) return phase.startGateCrossed
   return true
 }

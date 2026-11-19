@@ -19,6 +19,7 @@ import {
   Play,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import {
   DashboardAppTopBar,
   DashboardAppTopBarHeading,
@@ -320,8 +321,10 @@ export default function NotificationsPage() {
       }
     >
       {loading ? (
-        <div className="flex min-h-[min(50vh,400px)] items-center justify-center py-16">
-          <BrandSpinner size={40} />
+        <div className="space-y-3 py-4">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 w-full rounded-xl" />
+          ))}
         </div>
       ) : (
         <>

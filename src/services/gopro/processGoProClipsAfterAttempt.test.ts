@@ -9,10 +9,12 @@ jest.mock('./uploadGoProClipToAttempt', () => ({
 
 jest.mock('./localRideVideoStore', () => ({
   markLocalRideClipUploaded: jest.fn(),
+  listLocalRideClips: jest.fn(),
 }))
 
 const upload = uploadGoProClipToAttempt as jest.Mock
 const markUploaded = markLocalRideClipUploaded as jest.Mock
+const { listLocalRideClips } = jest.requireMock('./localRideVideoStore')
 
 function clip(id: string): LocalRideClip {
   return {
@@ -97,5 +99,44 @@ describe('vídeo GoPro después de guardar la bajada', () => {
     expect(clips).toHaveLength(1)
     expect(upload).not.toHaveBeenCalled()
     expect(markUploaded).not.toHaveBeenCalled()
+  })
+})
+
+describe('reintento de clips fallidos', () => {
+  it('reintenta clips no subidos', async () => {
+    const { retryFailedGoProUploads } = await import('./processGoProClipsAfterAttempt')
+    const { listLocalRideClips } = await import('./localRideVideoStore')
+    const listMock = listLocalRideClips as jest.Mock
+    listMock.mockResolvedValue([
+      { ...clip('a'), uploadedAt: undefined },
+      { ...clip('b'), uploadedAt: Date.now() },
+    ])
+    upload.mockResolvedValue(undefined)
+    markUploaded.mockResolvedValue(undefined)
+
+    const uploaded = await retryFailedGoProUploads({
+      userId: 'user-1',
+      attemptId: 'attempt-1',
+      videoGpsOffsetMs: 100,
+    })
+    expect(uploaded).toBe(1)
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(markUploaded).toHaveBeenCalledWith('a')
+  })
+
+  it('no reintenta si no hay clips pendientes', async () => {
+    const { retryFailedGoProUploads } = await import('./processGoProClipsAfterAttempt')
+    const { listLocalRideClips } = await import('./localRideVideoStore')
+    const listMock = listLocalRideClips as jest.Mock
+    listMock.mockResolvedValue([{ ...clip('a'), uploadedAt: Date.now() }])
+    upload.mockReset()
+
+    const uploaded = await retryFailedGoProUploads({
+      userId: 'user-1',
+      attemptId: 'attempt-1',
+      videoGpsOffsetMs: 100,
+    })
+    expect(uploaded).toBe(0)
+    expect(upload).not.toHaveBeenCalled()
   })
 })

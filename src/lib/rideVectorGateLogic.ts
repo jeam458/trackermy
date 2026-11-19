@@ -83,6 +83,9 @@ export function pushFallSample(
     radiusM: number
     /** Ya cruzó salida; si false no se evalúa caída de carrera. */
     startGateCrossed: boolean
+    /** Umbrales dinámicos (opcionales, fallback a constantes estáticas). */
+    dynamicMinPeakSpeedMps?: number
+    dynamicMaxSpeedMps?: number
   }
 ): { state: FallDetectorState; fell: boolean } {
   if (!opts.startGateCrossed) {
@@ -107,9 +110,12 @@ export function pushFallSample(
   const peak = Math.max(state.peakRecentSpeedMps * 0.97, v)
   let streak = state.lowSpeedStreak
 
+  const minPeak = opts.dynamicMinPeakSpeedMps ?? ROUTE_ATTEMPT_FALL_MIN_PEAK_SPEED_MPS
+  const maxSpeed = opts.dynamicMaxSpeedMps ?? ROUTE_ATTEMPT_FALL_MAX_SPEED_MPS
+
   if (
-    peak >= ROUTE_ATTEMPT_FALL_MIN_PEAK_SPEED_MPS &&
-    v <= ROUTE_ATTEMPT_FALL_MAX_SPEED_MPS
+    peak >= minPeak &&
+    v <= maxSpeed
   ) {
     streak += 1
   } else if (v > ROUTE_ATTEMPT_FALL_MAX_SPEED_MPS * 1.8) {

@@ -22,6 +22,7 @@ import {
   EyeOff,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import {
   DashboardAppTopBar,
   DashboardAppTopBarHeading,
@@ -233,9 +234,10 @@ export default function CreateRoutePage() {
       }
     >
       {!user ? (
-        <div className="flex min-h-[min(50vh,400px)] flex-col items-center justify-center py-16 text-center">
-          <BrandSpinner className="mx-auto mb-4" size={40} />
-          <p className="text-gray-400">Cargando...</p>
+        <div className="space-y-4 py-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-40 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
         </div>
       ) : (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

@@ -16,7 +16,9 @@ function parseLobby(data: unknown): SquadLobby {
   }
   return {
     session: raw.session,
-    members: Array.isArray(raw.members) ? raw.members : [],
+    members: Array.isArray(raw.members)
+      ? raw.members.filter((m: { left_at?: string | null }) => !m.left_at)
+      : [],
     is_host: Boolean(raw.is_host),
   }
 }
@@ -71,6 +73,18 @@ export async function setSquadSessionStatus(
   })
   if (error) throw error
   return data as SquadSessionRow
+}
+
+export async function kickSquadMember(
+  sessionId: string,
+  userId: string
+): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.rpc('kick_squad_member', {
+    p_session_id: sessionId,
+    p_user_id: userId,
+  })
+  if (error) throw error
 }
 
 export async function linkSquadMemberAttempt(

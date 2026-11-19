@@ -7,7 +7,7 @@ import { getOAuthRedirectUrl } from '@/core/infrastructure/auth/oauthRedirect'
 import { isGoogleOAuthRestrictedUserAgent } from '@/core/infrastructure/auth/oauthEmbeddedBrowser'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
-import { Bike, Mail, Lock, AlertCircle, CheckCircle, Eye, EyeOff } from 'lucide-react'
+import { Bike, Mail, Lock, AlertCircle, CheckCircle, Eye, EyeOff, AlertTriangle } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 
 export default function LoginForm() {
@@ -23,9 +23,26 @@ export default function LoginForm() {
   const [googleManualOAuthUrl, setGoogleManualOAuthUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({})
+
+  const validateField = (field: 'email' | 'password', value: string) => {
+    let msg: string | undefined
+    if (field === 'email') {
+      if (!value.trim()) msg = 'El email es obligatorio'
+      else if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) msg = 'Email inválido'
+    } else {
+      if (!value) msg = 'La contraseña es obligatoria'
+      else if (value.length < 6) msg = 'Mínimo 6 caracteres'
+    }
+    setFieldErrors((prev) => ({ ...prev, [field]: msg }))
+    return !msg
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const emailOk = validateField('email', email)
+    const passOk = validateField('password', password)
+    if (!emailOk || !passOk) return
     setLoading(true)
     setError(null)
     setSuccess(null)
@@ -218,11 +235,15 @@ export default function LoginForm() {
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => { setEmail(e.target.value); if (fieldErrors.email) validateField('email', e.target.value) }}
+              onBlur={() => validateField('email', email)}
               placeholder="tu@email.com"
               required
-              className="w-full pl-10 pr-4 py-3 bg-slate-800 border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 text-white placeholder-gray-500"
+              className={`w-full pl-10 pr-4 py-3 bg-slate-800 border rounded-xl focus:outline-none focus:ring-2 text-white placeholder-gray-500 ${fieldErrors.email ? 'border-red-500/50 focus:ring-red-500' : 'border-slate-700 focus:ring-amber-500'}`}
             />
+            {fieldErrors.email && (
+              <p className="mt-1 text-xs text-red-400">{fieldErrors.email}</p>
+            )}
           </div>
         </div>
 
@@ -234,12 +255,16 @@ export default function LoginForm() {
             <input
               type={showPassword ? 'text' : 'password'}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => { setPassword(e.target.value); if (fieldErrors.password) validateField('password', e.target.value) }}
+              onBlur={() => validateField('password', password)}
               placeholder="••••••••"
               required
               minLength={6}
-              className="w-full pl-10 pr-12 py-3 bg-slate-800 border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 text-white placeholder-gray-500"
+              className={`w-full pl-10 pr-12 py-3 bg-slate-800 border rounded-xl focus:outline-none focus:ring-2 text-white placeholder-gray-500 ${fieldErrors.password ? 'border-red-500/50 focus:ring-red-500' : 'border-slate-700 focus:ring-amber-500'}`}
             />
+            {fieldErrors.password && (
+              <p className="mt-1 text-xs text-red-400">{fieldErrors.password}</p>
+            )}
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
@@ -302,7 +327,7 @@ export default function LoginForm() {
 
       {/* Info de bloqueo */}
       <div className="mt-6 p-4 bg-slate-800/50 rounded-xl border border-slate-700">
-        <h4 className="text-sm font-semibold text-white mb-2">⚠️ ¿Problemas para acceder?</h4>
+        <h4 className="text-sm font-semibold text-white mb-2 flex items-center gap-2"><AlertTriangle size={14} className="text-amber-400" /> Problemas para acceder?</h4>
         <ul className="text-xs text-gray-400 space-y-1">
           <li>• Google no permite “Continuar con Google” dentro de Instagram/Facebook: abrí el sitio en Chrome o Safari</li>
           <li>• Si Supabase te bloqueó, espera 15-30 minutos</li>

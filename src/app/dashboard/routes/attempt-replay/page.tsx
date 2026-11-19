@@ -7,6 +7,7 @@ import { createClient } from '@/core/infrastructure/supabase/client'
 import { ExternalLink, MapPin, BarChart3, Upload, Video, ImageIcon } from 'lucide-react'
 import { RouteFlowStickyHeader } from '@/components/routes/RouteFlowStickyHeader'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { MobileScreen, mobileStyles } from '@/components/ui/mobile-primitives'
 import { DashboardPageShell } from '@/app/dashboard/components/DashboardPageShell'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
@@ -403,8 +404,10 @@ function AttemptReplayInner() {
     return (
       <MobileScreen>
         <DashboardPageShell header={replayHeader}>
-          <div className="flex min-h-[min(52vh,420px)] items-center justify-center">
-            <BrandLogoLoader label="Cargando intento…" compact />
+          <div className="space-y-4 py-4">
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-40 w-full rounded-2xl" />
+            <Skeleton className="h-24 w-full rounded-2xl" />
           </div>
         </DashboardPageShell>
       </MobileScreen>

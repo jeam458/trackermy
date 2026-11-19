@@ -33,7 +33,10 @@ export default function LoginPage() {
   if (checking) {
     return (
       <div className={`min-h-screen flex items-center justify-center gdh-immersive-page ${styles.loginPage}`}>
-        <BrandLogoLoader label="Validando sesión…" showRing />
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-pulse rounded-full bg-white/10" />
+          <p className="text-sm text-slate-400">Validando sesión…</p>
+        </div>
       </div>
     )
   }

@@ -15,6 +15,8 @@ export function RecordingStatsPanel({
   mapAvatarUrl,
   isPaused,
   awaitingStartGate,
+  finishCrossed = false,
+  clipCount = 0,
   controlsDocked = false,
 }: {
   points: MapPoint[]
@@ -26,6 +28,8 @@ export function RecordingStatsPanel({
   mapAvatarUrl: string | null
   isPaused: boolean
   awaitingStartGate: boolean
+  finishCrossed?: boolean
+  clipCount?: number
   /** Barra de controles en flujo (Grabar bajada), no fija sobre el nav. */
   controlsDocked?: boolean
 }) {
@@ -60,10 +64,23 @@ export function RecordingStatsPanel({
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold text-gdh-brand-highlight truncate">
-            {isPaused ? 'Pausado' : awaitingStartGate ? 'Validando...' : 'Grabando recorrido'}
+            {isPaused
+              ? 'Pausado'
+              : finishCrossed
+              ? 'Meta cruzada'
+              : awaitingStartGate
+              ? 'Validando...'
+              : 'Grabando recorrido'}
           </p>
           <p className="text-[10px] text-slate-400">
-            {awaitingStartGate ? 'Validación de velocidad en salida' : 'GPS vectorial · telemetría en vivo'}
+            {finishCrossed
+              ? 'Cronómetro detenido · GoPro sigue grabando'
+              : awaitingStartGate
+              ? 'Validación de velocidad en salida'
+              : 'GPS vectorial · telemetría en vivo'}
+            {clipCount > 0 && (
+              <span className="ml-1.5 text-gdh-brand-highlight">· {clipCount} clip{clipCount > 1 ? 's' : ''}</span>
+            )}
           </p>
         </div>
         <Gauge className="text-gdh-muted shrink-0" size={24} />
@@ -82,7 +99,7 @@ export function RecordingStatsPanel({
             <div className="flex items-center gap-2 text-amber-400 mb-2">
               <TrendingUp size={18} /><span className="text-sm">Distancia</span>
             </div>
-            <p className="text-2xl font-bold text-white">{formatDistance(distanceM)}</p>
+            <p className="text-2xl font-bold text-white tabular-nums">{formatDistance(distanceM)}</p>
           </div>
           <div className="bg-slate-900/50 rounded-xl p-4 border border-slate-800">
             <div className="flex items-center gap-2 text-emerald-400 mb-2">
@@ -99,7 +116,7 @@ export function RecordingStatsPanel({
             <div className="flex items-center gap-2 text-green-400 mb-2">
               <Navigation size={18} /><span className="text-sm">Ahora</span>
             </div>
-            <p className="text-2xl font-bold text-white">{currentSpeed != null ? formatSpeed(currentSpeed) : '--'}</p>
+            <p className="text-2xl font-bold text-white tabular-nums">{currentSpeed != null ? formatSpeed(currentSpeed) : '--'}</p>
             {avgSpeed > 0 && (
               <p className="text-xs text-slate-500 mt-1" title="Distancia recorrida ÷ tiempo transcurrido">
                 Media trayecto: {formatSpeed(avgSpeed)}

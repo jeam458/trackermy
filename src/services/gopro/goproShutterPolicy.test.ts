@@ -55,4 +55,28 @@ describe('shouldGoProShutterBeActive', () => {
       }),
     ).toBe(false)
   })
+
+  it('tras cruzar la meta, GoPro sigue grabando aunque GPS se detenga', () => {
+    expect(
+      shouldGoProShutterBeActive({
+        gpsRecording: false,
+        gpsPaused: false,
+        startGateCrossed: true,
+        hasPublishedGates: true,
+        finishCrossed: true,
+      }),
+    ).toBe(true)
+  })
+
+  it('tras cruzar la meta, pausa GPS apaga el obturador', () => {
+    expect(
+      shouldGoProShutterBeActive({
+        gpsRecording: false,
+        gpsPaused: true,
+        startGateCrossed: true,
+        hasPublishedGates: true,
+        finishCrossed: true,
+      }),
+    ).toBe(false)
+  })
 })

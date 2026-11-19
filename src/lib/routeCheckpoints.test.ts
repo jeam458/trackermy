@@ -56,14 +56,17 @@ describe('createRouteCheckpointTracker', () => {
     expect(r.justCrossed).toBeNull()
     expect(r.status.crossedCount).toBe(0)
 
-    // Avanzar por cada CP
+    // Avanzar por cada CP (con tiempo suficiente entre ellos)
+    let t = 1000
     for (const cp of cps) {
+      t += 6000
       r = tracker!.push({
         latitude: cp.latitude,
         longitude: cp.longitude,
         accuracyM: 8,
         speedMps: 6,
         startGateCrossed: true,
+        timestamp: new Date(t),
       })
       expect(r.justCrossed?.label).toBe(cp.label)
     }

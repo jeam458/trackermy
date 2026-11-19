@@ -1,4 +1,4 @@
-export type SquadSessionStatus = 'lobby' | 'armed' | 'recording' | 'finished' | 'expired'
+export type SquadSessionStatus = 'lobby' | 'armed' | 'recording' | 'paused' | 'finished' | 'expired'
 
 export type SquadSessionRow = {
   id: string
