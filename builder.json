@@ -1,0 +1,28 @@
+{
+  "project": "BLU3",
+  "platform": "ios",
+  "github": {
+    "owner": "jeam458",
+    "repo": "trackermy"
+  },
+  "ios": {
+    "path": "ios",
+    "scheme": "App",
+    "bundleId": "com.dhtracker.app",
+    "configuration": "Debug",
+    "extensions": []
+  },
+  "defaultProfile": "development",
+  "profiles": {
+    "development": {
+      "distribution": "development"
+    },
+    "store": {
+      "distribution": "store"
+    }
+  },
+  "mobai": {
+    "url": "http://localhost:8686",
+    "device_id": ""
+  }
+}

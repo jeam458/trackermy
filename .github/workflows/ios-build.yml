@@ -6,6 +6,16 @@ on:
   pull_request:
     branches: [feature/SCRUM-04, main, master]
   workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Build profile (development, store)'
+        required: false
+        default: 'development'
+      unsigned:
+        description: 'Build without signing'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   build-ios:
@@ -29,6 +39,7 @@ jobs:
         run: npm run cap:sync:ios
 
       - name: Build iOS (Simulator)
+        if: ${{ github.event.inputs.unsigned == 'true' || github.event_name != 'workflow_dispatch' }}
         run: |
           cd ios/App
           xcodebuild -workspace App.xcworkspace \
@@ -38,9 +49,22 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 16' \
             build
 
+      - name: Build iOS (Device - Unsigned)
+        if: ${{ github.event.inputs.unsigned == 'true' }}
+        run: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphoneos \
+            build CODE_SIGNING_ALLOWED=NO
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ios-simulator-build
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/*.app
+          name: ios-build
+          path: |
+            ios/App/build/Build/Products/Debug-iphonesimulator/*.app
+            ios/App/build/Build/Products/Debug-iphoneos/*.app
           retention-days: 7
+          if-no-files-found: ignore
