@@ -1,16 +1,23 @@
 {
-  "project": "BLU3",
+  "project": "trackermy",
   "platform": "ios",
   "github": {
     "owner": "jeam458",
     "repo": "trackermy"
   },
+  "codemagic": {},
+  "bitrise": {},
   "ios": {
-    "path": "ios",
-    "scheme": "App",
     "bundleId": "com.dhtracker.app",
-    "configuration": "Debug",
-    "extensions": []
+    "configuration": "Debug"
+  },
+  "flutter": {
+    "watch": {}
+  },
+  "reactNative": {},
+  "kmp": {},
+  "mobai": {
+    "url": "http://localhost:8686"
   },
   "defaultProfile": "development",
   "profiles": {
@@ -20,9 +27,5 @@
     "store": {
       "distribution": "store"
     }
-  },
-  "mobai": {
-    "url": "http://localhost:8686",
-    "device_id": ""
   }
 }
