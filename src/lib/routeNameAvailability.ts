@@ -41,7 +41,7 @@ export async function assertRouteNameAvailable(name: string, exceptId?: string |
   if (await routeNameTaken(name, exceptId)) throw new RouteNameTakenError()
 }
 
-/** Pasa las bajadas de las copias a la ruta que se queda y borra las copias. */
+/** Pasa las bajadas de las copias a la ruta que se queda y borra las copias. (Solo online.) */
 export async function mergeOwnedDuplicateRoutes(keepId: string, dropIds: string[]): Promise<void> {
   const supabase = createClient()
   const { error } = await supabase.rpc('merge_owned_duplicate_routes', {

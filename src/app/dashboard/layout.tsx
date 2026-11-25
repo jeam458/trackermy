@@ -5,6 +5,10 @@ import { DashboardRiderCoreLazy } from './components/DashboardRiderCoreLazy'
 import { DashboardBottomNav } from './components/DashboardBottomNav'
 import { DashboardMainScrollPadding } from './components/DashboardMainScrollPadding'
 import { SyncManagerInit } from './components/SyncManagerInit'
+import { ConnectionStatusBanner } from './components/ConnectionStatusBanner'
+import { CameraTypeSelector } from './components/CameraTypeSelector'
+import { GuestModeBanner } from './components/GuestModeBanner'
+import { GuestMigration } from './components/GuestMigration'
 import { DashboardLocaleProvider } from './components/DashboardLocaleProvider'
 import { DashboardSidebarProvider } from '@/lib/dashboard/DashboardSidebarContext'
 import { DashboardSidebar } from './components/DashboardSidebar'
@@ -27,6 +31,10 @@ export default function DashboardLayout({
             <DashboardAmbientBackground />
             <DashboardRiderCoreLazy />
             <SyncManagerInit />
+            <ConnectionStatusBanner />
+            <CameraTypeSelector />
+            <GuestModeBanner />
+            <GuestMigration />
             <LiveRideResume />
             <main id="main-content" className="flex-1 flex flex-col min-h-0 relative z-[1]">
               <DashboardPageTransition>

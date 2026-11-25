@@ -2,9 +2,9 @@
 
 import { useState } from 'react'
 import type { Route } from '@/core/domain/Route'
-import { RouteTraceThumbnail } from '@/components/routes/RouteTraceThumbnail'
 import { suggestKeeperRoute } from '@/lib/routeName'
 import { mergeOwnedDuplicateRoutes } from '@/lib/routeNameAvailability'
+import { isDeviceOffline } from '@/lib/authSession'
 
 export function UnifyDuplicateRoutesModal({
   routes,
@@ -22,22 +22,40 @@ export function UnifyDuplicateRoutesModal({
 
   const keep = async (keepId: string) => {
     const dropIds = routes.map((route) => route.id).filter((id) => id !== keepId)
+
+    // La unificación modifica la base de datos (Supabase): requiere conexión.
+    if (isDeviceOffline()) {
+      setError('Sin conexión a internet. No se pueden unir rutas hasta que haya señal.')
+      return
+    }
+
     setBusyId(keepId)
     setError(null)
+
+    const timeout = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('timeout')), 8_000)
+    })
+
     try {
-      await mergeOwnedDuplicateRoutes(keepId, dropIds)
+      await Promise.race([mergeOwnedDuplicateRoutes(keepId, dropIds), timeout])
       onUnified(keepId, dropIds)
+      setBusyId(null)
+      setError(null)
+      setTimeout(() => onClose(), 800)
     } catch (err) {
       console.warn('Unificar rutas', err)
-      setError('No se pudo unificar. Revisa la conexión e inténtalo de nuevo.')
-    } finally {
       setBusyId(null)
+      setError(
+        err instanceof Error && err.message === 'timeout'
+          ? 'La operación tardó demasiado. Inténtalo de nuevo.'
+          : 'No se pudo unificar. Revisa la conexión e inténtalo de nuevo.'
+      )
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-[2147483647] flex items-start justify-center bg-black/70 p-4 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm"
+      className="fixed inset-0 z-[999999] flex items-start justify-center bg-black p-4 pt-[max(0.75rem,env(safe-area-inset-top))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="unify-routes-title"
@@ -45,7 +63,7 @@ export function UnifyDuplicateRoutesModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="max-h-[min(88dvh,760px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-[#161a20] p-4 shadow-2xl">
+      <div className="relative z-[1000000] max-h-[min(88dvh,760px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/20 bg-[#12161c] p-4 shadow-2xl">
         <h3 id="unify-routes-title" className="text-base font-semibold text-white">
           Unificar {title}
         </h3>
@@ -59,33 +77,26 @@ export function UnifyDuplicateRoutesModal({
             return (
               <article
                 key={route.id}
-                className={`rounded-xl border p-3 ${
-                  recommended ? 'border-gdh-brand-highlight/50 bg-gdh-brand/10' : 'border-white/10 bg-[#0d1114]'
-                }`}
+                className={`rounded-xl border p-3 ${recommended ? 'border-gdh-brand-highlight/50 bg-gdh-brand/10' : 'border-white/10 bg-[#0d1114]'}`}
               >
-                <div className="mb-2 h-16 overflow-hidden rounded-lg bg-black/30">
-                  <RouteTraceThumbnail trackPoints={route.trackPoints} />
+                <div>
+                  <p className="font-medium text-white">{route.name}</p>
+                  <p className="text-xs text-slate-400">
+                    {route.distanceKm.toFixed(2)} km · {route.trackPoints.length} puntos
+                    {route.elevationGainM != null ? ` · +${Math.round(route.elevationGainM)} m` : ''}
+                  </p>
+                  {recommended ? (
+                    <p className="mt-1 text-xs font-medium text-gdh-brand-highlight">Trazado más completo</p>
+                  ) : null}
                 </div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-medium text-white">{route.name}</p>
-                    <p className="text-xs text-slate-400">
-                      {route.distanceKm.toFixed(2)} km · {route.trackPoints.length} puntos
-                      {route.elevationGainM != null ? ` · +${Math.round(route.elevationGainM)} m` : ''}
-                    </p>
-                    {recommended ? (
-                      <p className="mt-1 text-xs font-medium text-gdh-brand-highlight">Trazado más completo</p>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyId != null}
-                    onClick={() => void keep(route.id)}
-                    className="shrink-0 rounded-lg bg-[#1E6296] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-                  >
-                    {busyId === route.id ? 'Unificando…' : 'Quedarme con esta'}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={busyId != null}
+                  onClick={() => void keep(route.id)}
+                  className="mt-2 w-full shrink-0 rounded-lg bg-[#1E6296] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {busyId === route.id ? 'Unificando…' : 'Quedarme con esta'}
+                </button>
               </article>
             )
           })}

@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { App } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
-import { OpenGoPro } from '@/plugins/openGoPro'
+import {
+  getActiveCameraBridge,
+  importRideVideoFromCamera,
+  requestCameraPermissions,
+  syncRidePhaseWithCamera,
+  getCameraType,
+  setCameraType,
+} from '@/services/camera/cameraManager'
 import {
   getGoProBridge,
   isGoProMockEnabled,
@@ -11,7 +18,6 @@ import {
   setGoProMockEnabled,
 } from '@/services/gopro/goproBridge'
 import { shouldGoProShutterBeActive } from '@/services/gopro/goproShutterPolicy'
-import { importRideVideoFromGoPro } from '@/services/gopro/importRideVideoFromGoPro'
 import { computeVideoGpsOffsetMs } from '@/services/gopro/computeVideoGpsOffsetMs'
 import {
   readPreferredGoProDevice,
@@ -122,7 +128,7 @@ export function useGoProSession(
 
   const attachEncodingListener = useCallback(() => {
     encodingUnsubRef.current?.()
-    encodingUnsubRef.current = getGoProBridge().subscribeEncodingActive((active) => {
+    encodingUnsubRef.current = getActiveCameraBridge().subscribeEncodingActive((active: boolean) => {
       handleRemoteEncoding(active)
     })
   }, [handleRemoteEncoding])
@@ -137,7 +143,7 @@ export function useGoProSession(
     if (want === desiredShutterRef.current) return
     shutterInFlightRef.current = true
     try {
-      const bridge = getGoProBridge()
+      const bridge = getActiveCameraBridge()
       lastAppShutterAtRef.current = Date.now()
       if (want) await bridge.startShutter()
       else await bridge.stopShutter()
@@ -170,12 +176,12 @@ export function useGoProSession(
     let cancelled = false
     void (async () => {
       try {
-        const s = await getGoProBridge().getSessionStatus?.()
+        const s = await getActiveCameraBridge().getSessionStatus?.()
         if (cancelled || !s || (!s.paired && !s.wifiBound)) return
         connectedRef.current = true
         setDevice({
           id: s.deviceId || 'native',
-          name: s.wifiSsid || s.deviceName || 'GoPro',
+          name: s.wifiSsid || s.deviceName || 'Cámara',
         })
         lastEncodingRef.current = Boolean(s.encoding)
         setEncoding(Boolean(s.encoding))
@@ -189,7 +195,7 @@ export function useGoProSession(
     const poll = window.setInterval(() => {
       void (async () => {
         try {
-          const s = await getGoProBridge().getSessionStatus?.()
+          const s = await getActiveCameraBridge().getSessionStatus?.()
           if (!s || !connectedRef.current) return
           if (Boolean(s.encoding) !== lastEncodingRef.current) {
             handleRemoteEncoding(Boolean(s.encoding))
@@ -215,7 +221,7 @@ export function useGoProSession(
 
   useEffect(() => {
     if (Capacitor.isNativePlatform() && connectedRef.current) {
-      void OpenGoPro.syncRidePhase({
+      void syncRidePhaseWithCamera({
         gpsRecording: phase.gpsRecording,
         gpsPaused: phase.gpsPaused,
         startGateCrossed: phase.startGateCrossed,
@@ -239,7 +245,7 @@ export function useGoProSession(
     let removeResume: (() => void) | undefined
     void App.addListener('resume', () => {
       if (!connectedRef.current) return
-      void OpenGoPro.syncRidePhase({
+      void syncRidePhaseWithCamera({
         gpsRecording: phaseRef.current.gpsRecording,
         gpsPaused: phaseRef.current.gpsPaused,
         startGateCrossed: phaseRef.current.startGateCrossed,
@@ -263,15 +269,15 @@ export function useGoProSession(
     setState('scanning')
     try {
       const found: GoProDevice[] = []
-      await getGoProBridge().scan((d) => {
-        found.push(d)
+      await getActiveCameraBridge().scan((d: GoProDevice) => {
+        found.push(d as GoProDevice)
         setDevices((prev) => {
           if (prev.some((x) => x.id === d.id)) return prev
-          return [...prev, d]
+          return [...prev, d as GoProDevice]
         })
       })
       if (found.length === 0) {
-        setError('No se encontró ninguna GoPro. Enciéndela y activa Bluetooth.')
+        setError('No se encontró ninguna cámara. Enciéndela y activa Bluetooth.')
       }
     } catch (e) {
       setError(errMessage(e, 'No se pudo buscar cámaras'))
@@ -285,7 +291,7 @@ export function useGoProSession(
 
   const stopScan = useCallback(async () => {
     try {
-      await getGoProBridge().stopScan()
+      await getActiveCameraBridge().stopScan()
     } catch {
       /* noop */
     }
@@ -297,15 +303,15 @@ export function useGoProSession(
       setError(null)
       setState('connecting')
       try {
-        await getGoProBridge().stopScan()
+        await getActiveCameraBridge().stopScan()
         if (Capacitor.isNativePlatform()) {
           try {
-            await OpenGoPro.requestGoProPermissions()
+            await requestCameraPermissions()
           } catch {
             /* plugin viejo */
           }
         }
-        const next = await getGoProBridge().connect(deviceId, { withWifi: false })
+        const next = await getActiveCameraBridge().connect(deviceId, { withWifi: false })
         connectedRef.current = true
         desiredShutterRef.current = false
         setDevice(next)
@@ -318,7 +324,7 @@ export function useGoProSession(
         connectedRef.current = false
         setDevice(null)
         setState('error')
-        setError(errMessage(e, 'No se pudo conectar a la GoPro'))
+        setError(errMessage(e, 'No se pudo conectar a la cámara'))
         return false
       } finally {
         setBusy(false)
@@ -352,12 +358,12 @@ export function useGoProSession(
       encodingUnsubRef.current = null
       if (desiredShutterRef.current || lastEncodingRef.current) {
         try {
-          await getGoProBridge().stopShutter()
+          await getActiveCameraBridge().stopShutter()
         } catch {
           /* noop */
         }
       }
-      await getGoProBridge().disconnect()
+      await getActiveCameraBridge().disconnect()
     } finally {
       connectedRef.current = false
       desiredShutterRef.current = false
@@ -420,7 +426,7 @@ export function useGoProSession(
         : shutterStartedAtRef.current || Date.now() - 30 * 60_000
     const until = ends.length > 0 ? Math.max(...ends) : shutterEndedAtRef.current || Date.now()
     try {
-      return await importRideVideoFromGoPro({
+      return await importRideVideoFromCamera({
         rideSessionId,
         attemptId,
         sinceEpochMs: since,
@@ -429,7 +435,7 @@ export function useGoProSession(
         onProgress,
       })
     } catch (e) {
-      setError(errMessage(e, 'No se pudieron descargar los clips de la GoPro'))
+      setError(errMessage(e, 'No se pudieron descargar los clips de la cámara'))
       return []
     } finally {
       setBusy(false)
@@ -459,7 +465,7 @@ export function useGoProSession(
   useEffect(() => {
     return () => {
       encodingUnsubRef.current?.()
-      void getGoProBridge().stopScan()
+      void getActiveCameraBridge().stopScan()
     }
   }, [])
 

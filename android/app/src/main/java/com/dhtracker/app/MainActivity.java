@@ -3,6 +3,7 @@ package com.dhtracker.app;
 import android.content.Intent;
 import android.os.Bundle;
 import com.dhtracker.app.plugins.OpenGoProPlugin;
+import com.dhtracker.app.plugins.OpenInsta360Plugin;
 import com.dhtracker.app.plugins.PattRidePlugin;
 import com.getcapacitor.BridgeActivity;
 
@@ -15,6 +16,7 @@ public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(OpenGoProPlugin.class);
+    registerPlugin(OpenInsta360Plugin.class);
     registerPlugin(PattRidePlugin.class);
     super.onCreate(savedInstanceState);
   }
