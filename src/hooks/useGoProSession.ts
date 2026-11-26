@@ -103,6 +103,10 @@ export function useGoProSession(
     // Tras un STOP de la app, un REC tardío de la cámara no debe abrir otra bajada.
     if (active && awaitingCameraStopRef.current) return
     if (!active) awaitingCameraStopRef.current = false
+    console.debug('[GoPro] encoding event', active, {
+      gpsRecording: phaseRef.current.gpsRecording,
+      gpsPaused: phaseRef.current.gpsPaused,
+    })
     setEncoding(active)
     setState((prev) => {
       if (!connectedRef.current) return prev
@@ -111,8 +115,8 @@ export function useGoProSession(
     })
     noteEncodingTransition(active)
 
-    // Ignorar ecos del shutter que acaba de mandar la app.
-    if (Date.now() - lastAppShutterAtRef.current < 4000) return
+    // Ignorar solo ecos REC de un comando de la app. Un STOP físico nunca se descarta.
+    if (active && Date.now() - lastAppShutterAtRef.current < 4000) return
 
     const p = phaseRef.current
     if (active) {

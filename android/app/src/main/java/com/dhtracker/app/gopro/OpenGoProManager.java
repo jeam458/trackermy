@@ -32,6 +32,7 @@ import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.ParcelFileDescriptor;
 import android.os.ParcelUuid;
 import android.os.PowerManager;
 import android.util.Log;
@@ -45,6 +46,7 @@ import java.io.BufferedReader;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -224,6 +226,7 @@ public class OpenGoProManager {
   private String connectedIdOverride = "";
   private String connectedName = "";
   private Network goproNetwork;
+  private boolean appTrafficBoundToCellular = false;
   private ConnectivityManager.NetworkCallback wifiCallback;
   private String httpBase = GOPRO_HOST_8080;
   private volatile int httpMode = HTTP_MODE_OPENGOPRO;
@@ -260,7 +263,8 @@ public class OpenGoProManager {
           } catch (Exception e) {
             Log.w(TAG, "statusPoll: " + e.getMessage());
           }
-          if (keepAliveOn.get()) gattHandler.postDelayed(this, 2000);
+          long delay = requiresWifiControl && rideGpsRecording ? 500 : 2000;
+          if (keepAliveOn.get()) gattHandler.postDelayed(this, delay);
         }
       };
 
@@ -370,6 +374,9 @@ public class OpenGoProManager {
     // HTTP Status IDs: 8=encoding (HERO4 Session..HERO13), 10=encoding system, 33=busy, 2=batterybars, 70=battery%
     if (status.has("8") || status.has("10")) {
       boolean rec = status.optInt("8", 0) != 0 || status.optInt("10", 0) != 0;
+      if (rec != lastEncoding) {
+        Log.d(TAG, "HERO4 status recording=" + rec + " raw8=" + status.optInt("8", -1));
+      }
       emitEncoding(rec);
     }
     if (status.has("33")) {
@@ -1258,6 +1265,7 @@ public class OpenGoProManager {
         if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
         if (ssidMatches || isCameraWifiNetwork(cm, net)) {
           goproNetwork = net;
+          routeAppTrafficToCellular();
           Log.i(TAG, "WiFi cámara activa detectada por " + (ssidMatches ? "SSID" : "IP 10.5.5.x/192.168.42.x"));
           return true;
         }
@@ -1266,6 +1274,44 @@ public class OpenGoProManager {
       Log.w(TAG, "tryBindAlreadyConnectedCameraWifi: " + e.getMessage());
     }
     return false;
+  }
+
+  private void routeAppTrafficToCellular() {
+    try {
+      ConnectivityManager cm =
+          (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm == null) return;
+      Network[] networks = cm.getAllNetworks();
+      if (networks == null) return;
+      for (Network network : networks) {
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        if (caps == null
+            || !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+          continue;
+        }
+        cm.bindProcessToNetwork(network);
+        appTrafficBoundToCellular = true;
+        Log.i(TAG, "Tráfico de BLU3 enrutado por datos móviles; cámara en WiFi.");
+        return;
+      }
+    } catch (Exception e) {
+      Log.w(TAG, "No se pudo enrutar BLU3 por celular: " + e.getMessage());
+    }
+  }
+
+  private void restoreAppTrafficToDefault() {
+    if (!appTrafficBoundToCellular) return;
+    try {
+      ConnectivityManager cm =
+          (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm != null) cm.bindProcessToNetwork(null);
+      appTrafficBoundToCellular = false;
+      Log.i(TAG, "Tráfico de BLU3 restaurado a la red predeterminada.");
+    } catch (Exception e) {
+      Log.w(TAG, "No se pudo restaurar la red predeterminada: " + e.getMessage());
+    }
   }
 
   /** OldGoProConnect: detectar la Session por IP 10.5.5.x sin depender del SSID/BSSID. */
@@ -1483,6 +1529,7 @@ public class OpenGoProManager {
     }
     wifiCallback = null;
     goproNetwork = null;
+    restoreAppTrafficToDefault();
     try {
       if (gatt != null && hasBleCommandChar) writeCmd(AP_DISABLE);
     } catch (Exception e) {
@@ -1973,6 +2020,7 @@ public class OpenGoProManager {
 
   @SuppressLint("MissingPermission")
   private void disconnectQuiet() {
+    restoreAppTrafficToDefault();
     stopKeepAlive();
     GoProRideForegroundService.stop(appContext);
     rideGpsRecording = false;
@@ -2023,6 +2071,7 @@ public class OpenGoProManager {
 
   private void emitEncoding(boolean active) {
     if (lastEncoding == active) return;
+    Log.d(TAG, "emitEncoding " + active + " ride=" + rideGpsRecording + " paused=" + rideGpsPaused);
     lastEncoding = active;
     EncodingListener l = encodingListener;
     if (l != null) l.onEncoding(active);
@@ -2245,6 +2294,7 @@ public class OpenGoProManager {
           @Override
           public void onAvailable(Network network) {
             goproNetwork = network;
+            routeAppTrafficToCellular();
             joined.countDown();
           }
 
@@ -2260,7 +2310,10 @@ public class OpenGoProManager {
 
           @Override
           public void onLost(Network network) {
-            if (network.equals(goproNetwork)) goproNetwork = null;
+            if (network.equals(goproNetwork)) {
+              goproNetwork = null;
+              restoreAppTrafficToDefault();
+            }
           }
         };
     // Callbacks en el hilo principal: evita onUnavailable inmediato en algunos OEM.
@@ -2331,7 +2384,7 @@ public class OpenGoProManager {
       InetAddress local = cameraLocalAddress();
       try (DatagramSocket socket = new DatagramSocket(null)) {
         socket.setBroadcast(true);
-        if (local != null) socket.bind(new InetSocketAddress(local, 0));
+        bindCameraDatagramSocket(socket, local);
         socket.send(new DatagramPacket(packet, packet.length, InetAddress.getByName("10.5.5.9"), 9));
         socket.send(new DatagramPacket(packet, packet.length, InetAddress.getByName("10.5.5.255"), 9));
         Log.i(TAG, "WoL enviado a 10.5.5.9 y 10.5.5.255:9");
@@ -2817,6 +2870,52 @@ public class OpenGoProManager {
     }
   }
 
+  private void bindCameraSocket(Socket socket) throws Exception {
+    if (goproNetwork != null) {
+      try {
+        java.lang.reflect.Method getFd = Socket.class.getDeclaredMethod("getFileDescriptor$");
+        getFd.setAccessible(true);
+        FileDescriptor fd = (FileDescriptor) getFd.invoke(socket);
+        ParcelFileDescriptor duplicate = ParcelFileDescriptor.dup(fd);
+        try {
+          goproNetwork.bindSocket(duplicate.getFileDescriptor());
+        } finally {
+          duplicate.close();
+        }
+      } catch (Exception e) {
+        Log.w(TAG, "Network.bindSocket no disponible; se usa la IP local: " + e.getMessage());
+      }
+    }
+    InetAddress local = cameraLocalAddress();
+    if (local == null) throw new Exception("Sin IP local del WiFi de cámara.");
+    socket.bind(new InetSocketAddress(local, 0));
+  }
+
+  private void bindCameraDatagramSocket(DatagramSocket socket, InetAddress local) {
+    if (goproNetwork != null) {
+      try {
+        java.lang.reflect.Method getFd = DatagramSocket.class.getDeclaredMethod("getFileDescriptor$");
+        getFd.setAccessible(true);
+        FileDescriptor fd = (FileDescriptor) getFd.invoke(socket);
+        ParcelFileDescriptor duplicate = ParcelFileDescriptor.dup(fd);
+        try {
+          goproNetwork.bindSocket(duplicate.getFileDescriptor());
+        } finally {
+          duplicate.close();
+        }
+      } catch (Exception e) {
+        Log.w(TAG, "Network.bindSocket UDP no disponible: " + e.getMessage());
+      }
+    }
+    if (local != null) {
+      try {
+        socket.bind(new InetSocketAddress(local, 0));
+      } catch (Exception e) {
+        Log.w(TAG, "Bind UDP local: " + e.getMessage());
+      }
+    }
+  }
+
   private Socket openCameraSocket(String host, int port, boolean https, int readTimeout)
       throws Exception {
     InetAddress local = cameraLocalAddress();
@@ -2826,7 +2925,7 @@ public class OpenGoProManager {
     Socket raw = new Socket();
     String previousDisabledAlgorithms = null;
     try {
-      raw.bind(new InetSocketAddress(local, 0));
+      bindCameraSocket(raw);
       raw.connect(new InetSocketAddress(host, port), 10_000);
       raw.setSoTimeout(readTimeout);
       Log.i(TAG, "Camera TCP " + local.getHostAddress() + " -> " + host + ":" + port);
