@@ -247,6 +247,7 @@ public class OpenGoProManager {
   private String legacyPairEndpoint = "";
   private String legacyCameraKey = "";
   private SharedPreferences legacyPairingPrefs;
+  private SharedPreferences legacyWifiPrefs;
   private volatile boolean legacyHttpReady = false;
   private final Runnable statusPollRunnable =
       new Runnable() {
@@ -284,6 +285,8 @@ public class OpenGoProManager {
     this.appContext = context.getApplicationContext();
     this.legacyPairingPrefs =
         appContext.getSharedPreferences("patt-gopro-legacy-pairing", Context.MODE_PRIVATE);
+    this.legacyWifiPrefs =
+        appContext.getSharedPreferences("patt-gopro-legacy-wifi", Context.MODE_PRIVATE);
     gattThread = new HandlerThread("patt-gopro-gatt");
     gattThread.start();
     gattHandler = new Handler(gattThread.getLooper());
@@ -886,10 +889,16 @@ public class OpenGoProManager {
     } catch (Exception ignored) {
     }
     boolean knownModernByName = isModernGoProName(selectedBleName);
+    String selectedUpper = selectedBleName.toUpperCase(Locale.US);
+    boolean knownLegacyByName = selectedUpper.contains("6491") || selectedUpper.contains("SESSION");
+    String savedWifiSsid = legacyWifiPrefs.getString("ssid", "").trim();
+    String savedWifiPassword = legacyWifiPrefs.getString("password", "goprohero");
     boolean useLegacyWifi =
         !knownModernByName
-            && (detectedLegacyClassic
-                || (!detectedModernBle && (hasPairingPin || hasLegacySsid || activeCameraWifi)));
+            && (knownLegacyByName
+                || detectedLegacyClassic
+                || (!detectedModernBle
+                    && (hasPairingPin || hasLegacySsid || activeCameraWifi || !savedWifiSsid.isEmpty())));
     Log.i(
         TAG,
         "Connect seleccionado=" + address
@@ -897,13 +906,14 @@ public class OpenGoProManager {
             + " modernBle=" + detectedModernBle
             + " legacyClassic=" + detectedLegacyClassic
             + " ssid=" + legacySsid
+            + " savedSsid=" + savedWifiSsid
             + " activeWifi=" + activeCameraWifi
             + " useLegacyWifi=" + useLegacyWifi);
 
     if (useLegacyWifi) {
-      if (!hasLegacySsid && !activeCameraWifi) {
+      if (!hasLegacySsid && !activeCameraWifi && savedWifiSsid.isEmpty()) {
         throw new Exception(
-            "GoPro Session detectada. Conecta el teléfono a su red Wi‑Fi GP…/GOPRO… (aunque diga sin Internet) e inténtalo de nuevo.");
+            "GoPro Session detectada. Conecta el teléfono una vez a su red Wi‑Fi GP…/GOPRO… para guardar la red; después BLU3 podrá conectarse sola.");
       }
       isInsta360Session = false;
       httpMode = HTTP_MODE_LEGACY_GPCONTROL;
@@ -924,8 +934,10 @@ public class OpenGoProManager {
           scannedName != null && !scannedName.trim().isEmpty()
               ? scannedName
               : "GoPro HERO4 Session";
-      cachedWifiSsid = hasLegacySsid ? legacySsid.trim() : "";
-      cachedWifiPassword = "goprohero";
+      cachedWifiSsid = hasLegacySsid ? legacySsid.trim() : (activeCameraWifi ? "" : savedWifiSsid);
+      cachedWifiPassword = savedWifiPassword != null && savedWifiPassword.length() >= 8
+          ? savedWifiPassword
+          : "goprohero";
       lastWifiSsid = cachedWifiSsid;
       return new ConnectPrep(new BleDevice(address, connectedName, 0), cachedWifiSsid, cachedWifiPassword, true);
     }
@@ -1140,6 +1152,19 @@ public class OpenGoProManager {
         requiresWifiControl);
   }
 
+  private String currentWifiSsid() {
+    try {
+      WifiManager wm =
+          (WifiManager) appContext.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+      if (wm != null && wm.getConnectionInfo() != null && wm.getConnectionInfo().getSSID() != null) {
+        String ssid = wm.getConnectionInfo().getSSID().replace("\"", "").trim();
+        if (!ssid.isEmpty() && !"<unknown ssid>".equalsIgnoreCase(ssid)) return ssid;
+      }
+    } catch (Exception ignored) {
+    }
+    return "";
+  }
+
   private String findNearbyGoProWifiSsid() {
     return findLegacyGoProWifiSsidForBleAddress(null);
   }
@@ -1261,7 +1286,7 @@ public class OpenGoProManager {
     return false;
   }
 
-  private boolean hasActiveCameraWifiNetwork() {
+  public boolean hasActiveCameraWifiNetwork() {
     return findActiveCameraNetwork() != null;
   }
 
@@ -1311,6 +1336,9 @@ public class OpenGoProManager {
 
   /** Tras el diálogo Wi‑Fi del sistema: enlaza la red de la cámara y prueba HTTP. */
   public void finishWifiAndHttp(String ssid, String password) throws Exception {
+    if ((ssid == null || ssid.trim().isEmpty()) && requiresWifiControl) {
+      ssid = currentWifiSsid();
+    }
     lastWifiSsid = ssid != null ? ssid.trim() : "";
     if (ssid != null && !ssid.trim().isEmpty()) cachedWifiSsid = ssid.trim();
     if (password != null && password.length() >= 8) cachedWifiPassword = password;
@@ -1369,6 +1397,14 @@ public class OpenGoProManager {
         throw e;
       }
       Log.w(TAG, "status inicial: " + e.getMessage());
+    }
+    if (requiresWifiControl && cachedWifiSsid != null && !cachedWifiSsid.trim().isEmpty()) {
+      legacyWifiPrefs
+          .edit()
+          .putString("ssid", cachedWifiSsid.trim())
+          .putString("password", cachedWifiPassword != null ? cachedWifiPassword : "goprohero")
+          .apply();
+      Log.i(TAG, "Credenciales WiFi HERO4 guardadas para reconexión automática.");
     }
     GoProRideForegroundService.start(appContext);
     publishRideNotification();
@@ -1566,6 +1602,7 @@ public class OpenGoProManager {
       try {
         writeCmd(SHUTTER_START);
         if (goproNetwork == null || httpMode == HTTP_MODE_OPENGOPRO) {
+          shutterDesired = true;
           emitEncoding(true);
           return;
         }
@@ -1581,12 +1618,14 @@ public class OpenGoProManager {
         } catch (Exception e) {
           httpPostJson("/osc/commands/execute", "{\"name\":\"camera._startRecording\"}");
         }
+        shutterDesired = true;
         emitEncoding(true);
         return;
       }
       if (httpMode == HTTP_MODE_LEGACY_GPCONTROL) {
         wakeUpLegacyGoPro();
         httpGet("/gp/gpControl/command/shutter?p=1");
+        shutterDesired = true;
         emitEncoding(true);
         return;
       }
@@ -1597,6 +1636,7 @@ public class OpenGoProManager {
         httpGet("/gp/gpControl/command/shutter?p=1");
         httpMode = HTTP_MODE_LEGACY_GPCONTROL;
       }
+      shutterDesired = true;
       emitEncoding(true);
       return;
     }
@@ -1612,6 +1652,7 @@ public class OpenGoProManager {
         try {
           writeCmd(SHUTTER_STOP);
           if (goproNetwork == null || httpMode == HTTP_MODE_OPENGOPRO) {
+            shutterDesired = false;
             return;
           }
         } catch (Exception e) {
@@ -1626,10 +1667,12 @@ public class OpenGoProManager {
           } catch (Exception e) {
             httpPostJson("/osc/commands/execute", "{\"name\":\"camera._stopRecording\"}");
           }
+          shutterDesired = false;
           return;
         }
         if (httpMode == HTTP_MODE_LEGACY_GPCONTROL) {
           httpGet("/gp/gpControl/command/shutter?p=0");
+          shutterDesired = false;
           return;
         }
         try {
@@ -1638,6 +1681,7 @@ public class OpenGoProManager {
           httpGet("/gp/gpControl/command/shutter?p=0");
           httpMode = HTTP_MODE_LEGACY_GPCONTROL;
         }
+        shutterDesired = false;
         return;
       }
       if (last != null) throw last;
@@ -2450,6 +2494,9 @@ public class OpenGoProManager {
     if (clean.length() < 4) throw new Exception("El PIN debe tener al menos 4 dígitos.");
     pendingPairingPin = clean;
     legacyHttpReady = false;
+    if (cachedWifiSsid == null || cachedWifiSsid.trim().isEmpty()) {
+      cachedWifiSsid = currentWifiSsid();
+    }
     httpBase = GOPRO_HOST_80;
     httpMode = HTTP_MODE_LEGACY_GPCONTROL;
     try {
@@ -2457,6 +2504,13 @@ public class OpenGoProManager {
       waitForLegacyStatus(15_000);
       legacyHttpReady = true;
       refreshStatusFromHttp();
+      if (cachedWifiSsid != null && !cachedWifiSsid.trim().isEmpty()) {
+        legacyWifiPrefs
+            .edit()
+            .putString("ssid", cachedWifiSsid.trim())
+            .putString("password", cachedWifiPassword != null ? cachedWifiPassword : "goprohero")
+            .apply();
+      }
       startKeepAlive();
       GoProRideForegroundService.start(appContext);
       publishRideNotification();
@@ -2469,12 +2523,22 @@ public class OpenGoProManager {
   public void acceptLegacyCameraAsPaired() throws Exception {
     if (goproNetwork == null) throw new Exception("Sin red WiFi de la GoPro Session.");
     legacyHttpReady = false;
+    if (cachedWifiSsid == null || cachedWifiSsid.trim().isEmpty()) {
+      cachedWifiSsid = currentWifiSsid();
+    }
     httpBase = GOPRO_HOST_80;
     httpMode = HTTP_MODE_LEGACY_GPCONTROL;
     waitForLegacyStatus(8_000, true);
     markLegacyCameraPaired();
     legacyHttpReady = true;
     refreshStatusFromHttp();
+    if (cachedWifiSsid != null && !cachedWifiSsid.trim().isEmpty()) {
+      legacyWifiPrefs
+          .edit()
+          .putString("ssid", cachedWifiSsid.trim())
+          .putString("password", cachedWifiPassword != null ? cachedWifiPassword : "goprohero")
+          .apply();
+    }
     startKeepAlive();
     GoProRideForegroundService.start(appContext);
     publishRideNotification();

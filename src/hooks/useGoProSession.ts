@@ -218,14 +218,31 @@ export function useGoProSession(
       void (async () => {
         try {
           const s = await getActiveCameraBridge().getSessionStatus?.()
-          if (!s || !connectedRef.current) return
+          if (!s) return
+          const nativeReady = Boolean(s.paired || s.wifiBound)
+          if (!connectedRef.current) {
+            if (!nativeReady) return
+            connectedRef.current = true
+            setDevice({
+              id: s.deviceId || 'native',
+              name: s.wifiSsid || s.deviceName || 'Cámara',
+            })
+            lastEncodingRef.current = Boolean(s.encoding)
+            setEncoding(Boolean(s.encoding))
+            setState(s.encoding ? 'recording' : 'ready')
+            attachEncodingListener()
+            if (phaseRef.current.gpsRecording) void syncShutter()
+            return
+          }
           if (Boolean(s.encoding) !== lastEncodingRef.current) {
             handleRemoteEncoding(Boolean(s.encoding))
           } else {
             setEncoding(Boolean(s.encoding))
           }
-          if (!s.paired && !s.wifiBound) {
+          if (!nativeReady) {
             connectedRef.current = false
+            encodingUnsubRef.current?.()
+            encodingUnsubRef.current = null
             setDevice(null)
             setState('idle')
             setEncoding(false)

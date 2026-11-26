@@ -386,6 +386,18 @@ public class OpenGoProPlugin extends Plugin {
               call.resolve(o);
               return;
             }
+            if (prep.requiresWifiControl
+                && prep.wifiSsid != null
+                && !prep.wifiSsid.trim().isEmpty()
+                && !manager.hasActiveCameraWifiNetwork()) {
+              pendingWifiSsid = prep.wifiSsid;
+              pendingWifiPassword = prep.wifiPassword;
+              pendingDevice = prep.device;
+              bridge
+                  .getActivity()
+                  .runOnUiThread(() -> launchWifiDialog(call, prep.wifiSsid, prep.wifiPassword));
+              return;
+            }
             WifiManager wm =
                 (WifiManager)
                     getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
