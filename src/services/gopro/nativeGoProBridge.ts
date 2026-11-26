@@ -69,6 +69,7 @@ export function createNativeGoProBridge(): GoProBridge {
         const device: GoProDevice = await OpenGoPro.connect({
           deviceId,
           withWifi,
+          pin: options?.pin,
         })
         encoding = false
         return device

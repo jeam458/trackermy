@@ -31,7 +31,6 @@ import {
 } from '@/app/dashboard/components/dashboardTypography'
 import { useDashboardPageContentReady } from '@/lib/dashboard/DashboardPageChromeContext'
 import { isDeviceOffline } from '@/lib/authSession'
-import { GoProSyncPrompt } from '@/app/dashboard/components/GoProSyncPrompt'
 import { readRuntimeGuideCache } from '@/lib/runtimeBootstrap'
 
 const repoRef = { current: new SupabaseRouteRepository() }
@@ -556,7 +555,6 @@ export default function DiscoverPageClient() {
         </motion.header>
       }
     >
-      <GoProSyncPrompt />
       {!routesReady ? (
         <PageLoadingShimmer label="Cargando rutas…" />
       ) : (

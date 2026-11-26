@@ -36,6 +36,8 @@ export type OpenGoProPlugin = {
     deviceId: string
     /** false = solo BLE (bajada). true/omitido = BLE + Wi‑Fi (lab / media). */
     withWifi?: boolean
+    /** PIN de emparejamiento WiFi de GoPro HERO4 Session (4–6 dígitos). */
+    pin?: string
   }): Promise<GoProDevice & { wifiSsid?: string; wifiBound?: boolean; bleOnly?: boolean }>
   disconnect(): Promise<void>
   startShutter(): Promise<void>

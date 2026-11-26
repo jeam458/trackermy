@@ -61,10 +61,10 @@ export function GoProPickerModal({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id="gopro-picker-title" className="text-base font-semibold text-white">
-              GoPro
+              Cámara
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              Conéctala antes de Iniciar (HERO9+). REC/STOP en la cámara pausa o reanuda BLU3.
+              Conéctala antes de Iniciar (GoPro / Session 4 / Insta360). REC/STOP en la cámara pausa o reanuda BLU3.
               Puedes generar varios clips en la misma bajada; al terminar se descargan.
             </p>
           </div>
@@ -111,7 +111,7 @@ export function GoProPickerModal({
               ) : (
                 <Camera size={16} aria-hidden />
               )}
-              {state === 'scanning' ? 'Buscando cámaras…' : 'Buscar GoPro'}
+              {state === 'scanning' ? 'Buscando cámaras…' : 'Buscar cámara'}
             </button>
 
             {busy && state === 'connecting' ? (
@@ -132,6 +132,7 @@ export function GoProPickerModal({
                     >
                       <span>
                         <span className="block text-sm font-semibold text-white">{d.name}</span>
+                        <span className="mt-0.5 block font-mono text-[10px] text-slate-500">{d.id}</span>
                         {d.rssi != null ? (
                           <span className="block text-[11px] text-slate-500">Señal {d.rssi} dBm</span>
                         ) : null}
@@ -143,7 +144,7 @@ export function GoProPickerModal({
               </ul>
             ) : (
               <p className="text-center text-xs text-slate-500">
-                HERO9 o posterior, encendida y con Bluetooth activo.
+                GoPro (HERO4 Session / HERO9+) o Insta360, encendida y con Bluetooth / Wi‑Fi activo.
               </p>
             )}
 

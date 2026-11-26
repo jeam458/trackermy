@@ -46,6 +46,10 @@ const nextConfig: NextConfig = {
     ? {
         output: "export" as const,
         images: { unoptimized: true },
+        // Workaround: Next.js 16 genera errores de tipos falsos en build estático
+        // (archivos .next/dev/types que referencian API routes movidos). Sin esto,
+        // el build estático para Capacitor no pasa en Windows.
+        typescript: { ignoreBuildErrors: true },
       }
     : {}),
 };

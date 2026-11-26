@@ -298,7 +298,9 @@ export default function RecordRoutePage() {
   const rideSessionIdRef = useRef(`ride-${Date.now()}`)
   const recordingStartedAtRef = useRef(0)
   const squadT0HandledRef = useRef<number | null>(null)
-  const handleStartRef = useRef<() => Promise<void>>(async () => {})
+  const handleStartRef = useRef<(options?: { forceFree?: boolean }) => Promise<void>>(
+    async () => {}
+  )
   const isRecordingRef = useRef(false)
   const isPausedRef = useRef(false)
   const armBusyRef = useRef(false)
@@ -566,9 +568,9 @@ export default function RecordRoutePage() {
       },
       onRemoteStartRecording: () => {
         if (isRecordingRef.current || armBusyRef.current) return
-        // Teléfono guardado: squad → ruta del líder; si no, circuito cercano o libre.
-        toast.info('GoPro REC', 'Arrancando el recorrido en PATT…', { duration: 3500 })
-        void handleStartRef.current()
+        // REC físico en la cámara = inicio explícito de ruta libre, sin auto-detectar circuitos.
+        toast.info('GoPro REC', 'Arrancando ruta libre con cronómetro…', { duration: 3500 })
+        void handleStartRef.current({ forceFree: true })
       },
       onRemoteStopRecording: () => {
         const attemptId = savedAttemptIdRef.current
@@ -1655,17 +1657,23 @@ export default function RecordRoutePage() {
   /** Media de trayecto: distancia / tiempo (no promedio de lecturas) */
   const avgSpeed = elapsedTime > 0 && distanceM > 0 ? distanceM / elapsedTime : 0
 
-  const handleStart = async () => {
+  const handleStart = async (options?: { forceFree?: boolean }) => {
     setStartingArm(true)
     try {
-      let activeRouteId = selectedRouteId
-      let routeForArm = resolveRouteForDistance()
       const inSquad = squadSession.isInSquad
+      const forceFree = options?.forceFree === true && !inSquad
+      let activeRouteId = forceFree ? null : selectedRouteId
+      let routeForArm = forceFree ? null : resolveRouteForDistance()
       const squadRouteId = inSquad ? squadSession.lobby?.session.route_id ?? null : undefined
       // En squad: la ruta (o libre) la define el líder. Sin UI ni detección cercana.
       const followSquadBrief = inSquad
 
-      if (followSquadBrief) {
+      if (forceFree) {
+        clearRecordingRouteSelection({ force: true })
+        setSelectedRouteId(null)
+        setSelectedRouteSnapshot(null)
+        recordingTargetRef.current = 'new'
+      } else if (followSquadBrief) {
         if (squadRouteId) {
           activeRouteId = squadRouteId
           let full =

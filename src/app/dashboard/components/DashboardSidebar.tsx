@@ -8,6 +8,7 @@ import { useLocale } from '@/lib/i18n/LocaleProvider'
 import { useDashboardSidebar } from '@/lib/dashboard/DashboardSidebarContext'
 import { PET_FEATURE_ENABLED } from '@/lib/pet/petRuntimeConfig'
 import { BRAND_MARK_IMAGE_SRC } from '@/components/ui/BrandLogoLoader'
+import { openCameraConnectModal } from './GoProSyncPrompt'
 
 const SIDEBAR_Z = 2147483640
 
@@ -22,7 +23,6 @@ export function DashboardSidebar() {
     { href: '/dashboard/activity', label: n.activity, icon: BarChart2, match: (p: string) => p.startsWith('/dashboard/activity') },
     { href: '/dashboard/routes', label: n.routes, icon: MapPinned, match: (p: string) => p.startsWith('/dashboard/routes') && !p.includes('/record') },
     { href: '/dashboard/ranking', label: n.ranking, icon: Trophy, match: (p: string) => p.startsWith('/dashboard/ranking') },
-    { href: '/dashboard/gopro', label: 'GoPro', icon: Camera, match: (p: string) => p.startsWith('/dashboard/gopro') },
     { href: '/dashboard/profile', label: n.profile, icon: User, match: (p: string) => p.startsWith('/dashboard/profile') },
   ] as const
 
@@ -87,6 +87,21 @@ export function DashboardSidebar() {
                   </Link>
                 )
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  closeSidebar()
+                  openCameraConnectModal()
+                }}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                  pathname.startsWith('/dashboard/gopro')
+                    ? 'bg-gdh-brand/15 text-gdh-brand-highlight'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                <Camera size={20} strokeWidth={pathname.startsWith('/dashboard/gopro') ? 2.25 : 1.75} />
+                Cámara
+              </button>
             </nav>
 
             {PET_FEATURE_ENABLED ? (

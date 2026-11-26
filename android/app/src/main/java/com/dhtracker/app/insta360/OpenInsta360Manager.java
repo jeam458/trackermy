@@ -6,7 +6,6 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
-import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -16,8 +15,10 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.wifi.ScanResult;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -48,8 +49,8 @@ public class OpenInsta360Manager {
 
   private final Context context;
   private final WifiManager wifiManager;
-  private final BluetoothManager bluetoothManager;
-  private final BluetoothLeScanner bleScanner;
+  private BluetoothManager bluetoothManager;
+  private BluetoothLeScanner bleScanner;
   private final HandlerThread ioThread;
   private final Handler ioHandler;
   private final AtomicBoolean scanning = new AtomicBoolean(false);
@@ -72,36 +73,29 @@ public class OpenInsta360Manager {
   public OpenInsta360Manager(Context context) {
     this.context = context.getApplicationContext();
     this.wifiManager = (WifiManager) this.context.getSystemService(Context.WIFI_SERVICE);
-    this.bluetoothManager = (BluetoothManager) this.context.getSystemService(Context.BLUETOOTH_SERVICE);
-    this.bleScanner = bluetoothManager != null ? bluetoothManager.getBluetoothLeScanner() : null;
+    // Insta360 se descubre por WiFi (SSID Insta360_*). BLE no está implementado
+    // en este plugin para evitar problemas de compatibilidad del SDK; si se necesita,
+    // se puede añadir después con una versión ajustada.
+    this.bleScanner = null;
     this.ioThread = new HandlerThread("Insta360Io");
     this.ioThread.start();
     this.ioHandler = new Handler(ioThread.getLooper());
   }
 
-  public void scan(int timeoutMs) {
-    if (scanning.getAndSet(true)) return;
+  public List<CameraDevice> scan(int timeoutMs) {
     List<CameraDevice> found = new ArrayList<>();
-    // Insta360 se descubre principalmente por WiFi (SSID Insta360_*)
-    // y opcionalmente por BLE para algunos modelos.
+    // Insta360 se descubre por WiFi (SSID Insta360_*); BLE desactivado en este build.
     scanWifiNetworks(found);
-    if (bleScanner != null) {
-      scanBle(found, timeoutMs);
-    }
-    ioHandler.postDelayed(() -> {
-      scanning.set(false);
-      if (encodingListener != null) {
-        // No hay encoding en scan, solo reporte de dispositivos
-      }
-    }, timeoutMs);
+    scanning.set(false);
+    return found;
   }
 
   private void scanWifiNetworks(List<CameraDevice> found) {
     WifiManager.LocalOnlyHotspotReservation reservation = null;
     try {
-      List<WifiManager.ScanResult> results = wifiManager.getScanResults();
+      List<ScanResult> results = wifiManager.getScanResults();
       if (results != null) {
-        for (WifiManager.ScanResult r : results) {
+        for (ScanResult r : results) {
           String ssid = r.SSID.replace("\"", "");
           if (ssid != null && (ssid.startsWith("Insta360") || ssid.contains("insta360"))) {
             found.add(new CameraDevice(
@@ -123,7 +117,7 @@ public class OpenInsta360Manager {
     final AtomicBoolean done = new AtomicBoolean(false);
     ScanCallback callback = new ScanCallback() {
       @Override
-      public void onScanResult(int callbackType, ScanResult result) {
+      public void onScanResult(int callbackType, android.bluetooth.le.ScanResult result) {
         BluetoothDevice d = result.getDevice();
         String name = d.getName();
         if (name != null && (name.contains("Insta360") || name.contains("INSTA360"))) {
@@ -137,8 +131,8 @@ public class OpenInsta360Manager {
       }
 
       @Override
-      public void onBatchScanResults(List<ScanResult> results) {
-        for (ScanResult r : results) {
+      public void onBatchScanResults(List<android.bluetooth.le.ScanResult> results) {
+        for (android.bluetooth.le.ScanResult r : results) {
           BluetoothDevice d = r.getDevice();
           String name = d.getName();
           if (name != null && (name.contains("Insta360") || name.contains("INSTA360"))) {
@@ -177,7 +171,7 @@ public class OpenInsta360Manager {
     scanning.set(false);
     if (bleScanner != null) {
       try {
-        bleScanner.stopScan(null);
+        bleScanner.stopScan((android.bluetooth.le.ScanCallback) null);
       } catch (Exception ignored) {}
     }
   }

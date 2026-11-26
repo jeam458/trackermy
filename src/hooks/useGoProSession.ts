@@ -8,11 +8,8 @@ import {
   importRideVideoFromCamera,
   requestCameraPermissions,
   syncRidePhaseWithCamera,
-  getCameraType,
-  setCameraType,
 } from '@/services/camera/cameraManager'
 import {
-  getGoProBridge,
   isGoProMockEnabled,
   resetGoProBridge,
   setGoProMockEnabled,
@@ -65,6 +62,8 @@ export function useGoProSession(
   const pendingShutterSyncRef = useRef(false)
   const encodingUnsubRef = useRef<(() => void) | null>(null)
   const lastAppShutterAtRef = useRef(0)
+  const ignoreNextEncodingEventRef = useRef(false)
+  const awaitingCameraStopRef = useRef(false)
   const shutterStartedAtRef = useRef(0)
   const shutterEndedAtRef = useRef<number | null>(null)
   const clipWindowsRef = useRef<GoProClipWindow[]>([])
@@ -101,6 +100,9 @@ export function useGoProSession(
   }, [])
 
   const handleRemoteEncoding = useCallback((active: boolean) => {
+    // Tras un STOP de la app, un REC tardío de la cámara no debe abrir otra bajada.
+    if (active && awaitingCameraStopRef.current) return
+    if (!active) awaitingCameraStopRef.current = false
     setEncoding(active)
     setState((prev) => {
       if (!connectedRef.current) return prev
@@ -110,7 +112,7 @@ export function useGoProSession(
     noteEncodingTransition(active)
 
     // Ignorar ecos del shutter que acaba de mandar la app.
-    if (Date.now() - lastAppShutterAtRef.current < 2800) return
+    if (Date.now() - lastAppShutterAtRef.current < 4000) return
 
     const p = phaseRef.current
     if (active) {
@@ -128,7 +130,19 @@ export function useGoProSession(
 
   const attachEncodingListener = useCallback(() => {
     encodingUnsubRef.current?.()
+    ignoreNextEncodingEventRef.current = true
     encodingUnsubRef.current = getActiveCameraBridge().subscribeEncodingActive((active: boolean) => {
+      if (ignoreNextEncodingEventRef.current) {
+        ignoreNextEncodingEventRef.current = false
+        lastEncodingRef.current = active
+        setEncoding(active)
+        setState((prev) => {
+          if (!connectedRef.current) return prev
+          if (prev === 'error' || prev === 'scanning' || prev === 'connecting') return prev
+          return active ? 'recording' : 'ready'
+        })
+        return
+      }
       handleRemoteEncoding(active)
     })
   }, [handleRemoteEncoding])
@@ -145,8 +159,15 @@ export function useGoProSession(
     try {
       const bridge = getActiveCameraBridge()
       lastAppShutterAtRef.current = Date.now()
-      if (want) await bridge.startShutter()
-      else await bridge.stopShutter()
+      if (want) {
+        awaitingCameraStopRef.current = false
+        await bridge.startShutter()
+      } else {
+        if (desiredShutterRef.current || lastEncodingRef.current) {
+          awaitingCameraStopRef.current = true
+        }
+        await bridge.stopShutter()
+      }
       desiredShutterRef.current = want
       noteEncodingTransition(want)
       setEncoding(want)
@@ -168,6 +189,7 @@ export function useGoProSession(
     shutterStartedAtRef.current = 0
     shutterEndedAtRef.current = null
     lastEncodingRef.current = false
+    awaitingCameraStopRef.current = false
     setClipCount(0)
   }, [])
 
@@ -298,7 +320,7 @@ export function useGoProSession(
   }, [])
 
   const connect = useCallback(
-    async (deviceId: string) => {
+    async (deviceId: string, pin?: string) => {
       setBusy(true)
       setError(null)
       setState('connecting')
@@ -311,7 +333,7 @@ export function useGoProSession(
             /* plugin viejo */
           }
         }
-        const next = await getActiveCameraBridge().connect(deviceId, { withWifi: false })
+        const next = await getActiveCameraBridge().connect(deviceId, { withWifi: false, pin })
         connectedRef.current = true
         desiredShutterRef.current = false
         setDevice(next)

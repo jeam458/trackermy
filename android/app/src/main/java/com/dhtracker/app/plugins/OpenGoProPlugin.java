@@ -2,6 +2,7 @@ package com.dhtracker.app.plugins;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
@@ -11,6 +12,9 @@ import android.net.wifi.WifiManager;
 import android.net.wifi.WifiNetworkSuggestion;
 import android.os.Build;
 import android.provider.Settings;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.widget.EditText;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 import com.dhtracker.app.gopro.OpenGoProManager;
@@ -227,7 +231,7 @@ public class OpenGoProPlugin extends Plugin {
           try {
             manager.releaseMediaWifi();
             JSObject o = new JSObject();
-            o.put("wifiBound", false);
+            o.put("wifiBound", manager.isWifiBound());
             o.put("bleConnected", manager.isBleConnected());
             call.resolve(o);
           } catch (Exception e) {
@@ -359,14 +363,15 @@ public class OpenGoProPlugin extends Plugin {
     }
     // Bajada: solo BLE. Lab / descarga: withWifi=true (por defecto).
     boolean withWifi = !Boolean.FALSE.equals(call.getBoolean("withWifi", true));
+    String pairingPin = call.getString("pin");
     io.execute(
         () -> {
           try {
-            OpenGoProManager.ConnectPrep prep = manager.connectBleAndEnableAp(deviceId);
+            OpenGoProManager.ConnectPrep prep = manager.connectBleAndEnableAp(deviceId, pairingPin);
             pendingWifiSsid = prep.wifiSsid;
             pendingWifiPassword = prep.wifiPassword;
             pendingDevice = prep.device;
-            if (!withWifi) {
+            if (!withWifi && !prep.requiresWifiControl) {
               manager.finishBleOnlySession(prep);
               JSObject o = new JSObject();
               o.put("id", prep.device.id);
@@ -400,6 +405,9 @@ public class OpenGoProPlugin extends Plugin {
                 pendingDevice = null;
                 call.resolve(o);
                 return;
+              } catch (OpenGoProManager.PairingPinRequiredException pinRequired) {
+                showPairingPinDialog(call);
+                return;
               } catch (Exception silentFail) {
                 android.util.Log.w(
                     "PATT-GoPro", "Connect Wi‑Fi silencioso: " + silentFail.getMessage());
@@ -408,6 +416,81 @@ public class OpenGoProPlugin extends Plugin {
             bridge
                 .getActivity()
                 .runOnUiThread(() -> launchWifiDialog(call, prep.wifiSsid, prep.wifiPassword));
+          } catch (Exception e) {
+            call.reject(e.getMessage());
+          }
+        });
+  }
+
+  private void showPairingPinDialog(PluginCall call) {
+    Activity act = getActivity();
+    if (act == null) {
+      call.reject("No hay Activity para mostrar el PIN de la GoPro.");
+      return;
+    }
+    act.runOnUiThread(
+        () -> {
+          EditText input = new EditText(act);
+          input.setInputType(InputType.TYPE_CLASS_NUMBER);
+          input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(6)});
+          input.setHint("PIN de la cámara");
+          AlertDialog dialog =
+              new AlertDialog.Builder(act)
+                  .setTitle("PIN de GoPro Session")
+                  .setMessage(
+                      "Ingresa el PIN que muestra la cámara. Si ya está en CONTROL y no muestra PIN, pulsa «Ya está conectada».")
+                  .setView(input)
+                  .setPositiveButton("Conectar", null)
+                  .setNeutralButton("Ya está conectada", null)
+                  .setNegativeButton(
+                      "Cancelar",
+                      (d, w) -> call.reject("Emparejamiento de GoPro Session cancelado."))
+                  .create();
+          dialog.setOnShowListener(
+              d -> {
+                dialog
+                    .getButton(AlertDialog.BUTTON_POSITIVE)
+                    .setOnClickListener(
+                        v -> {
+                          String pin = input.getText().toString().trim();
+                          if (pin.length() < 4) {
+                            input.setError("Ingresa el PIN de la cámara");
+                            return;
+                          }
+                          dialog.dismiss();
+                          finishLegacyCameraConnection(call, pin);
+                        });
+                dialog
+                    .getButton(AlertDialog.BUTTON_NEUTRAL)
+                    .setOnClickListener(
+                        v -> {
+                          dialog.dismiss();
+                          finishLegacyCameraConnection(call, null);
+                        });
+              });
+          dialog.show();
+        });
+  }
+
+  private void finishLegacyCameraConnection(PluginCall call, String pin) {
+    io.execute(
+        () -> {
+          try {
+            if (pin == null) manager.acceptLegacyCameraAsPaired();
+            else manager.completePairingWithPin(pin);
+            String[] wifi = manager.getCachedWifiCredentials();
+            JSObject o = new JSObject();
+            o.put("id", manager.connectedId());
+            o.put("name", manager.connectedName());
+            o.put("rssi", 0);
+            o.put("wifiSsid", wifi[0]);
+            o.put("wifiBound", true);
+            o.put("bleOnly", false);
+            o.put("silent", true);
+            pendingWifiSsid = null;
+            pendingWifiPassword = null;
+            pendingDevice = null;
+            call.resolve(o);
           } catch (Exception e) {
             call.reject(e.getMessage());
           }
@@ -471,6 +554,8 @@ public class OpenGoProPlugin extends Plugin {
       o.put("wifiBound", true);
       o.put("bleOnly", false);
       call.resolve(o);
+    } catch (OpenGoProManager.PairingPinRequiredException pinRequired) {
+      showPairingPinDialog(call);
     } catch (Exception e) {
       try {
         // Si falló solo el Wi‑Fi tras ensureWifiForMedia, no cortar BLE de la bajada.
@@ -506,6 +591,8 @@ public class OpenGoProPlugin extends Plugin {
               try {
                 s = manager.refreshStatusFromHttp();
               } catch (Exception ignored) {
+                // Releer para que un fallo HTTP legacy no deje un estado "lista" antiguo.
+                s = manager.getSessionStatus();
               }
             }
             JSObject o = new JSObject();

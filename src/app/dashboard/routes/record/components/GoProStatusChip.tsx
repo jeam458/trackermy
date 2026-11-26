@@ -4,7 +4,7 @@ import { Camera, Loader2, Radio } from 'lucide-react'
 import type { GoProConnectionState, GoProDevice } from '@/services/gopro/goproTypes'
 
 const LABELS: Record<GoProConnectionState, string> = {
-  idle: 'GoPro',
+  idle: 'Cámara',
   scanning: 'Buscando…',
   connecting: 'Conectando…',
   ready: 'Lista',

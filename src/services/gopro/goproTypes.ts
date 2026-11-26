@@ -19,7 +19,7 @@ export type GoProBridge = {
   isAvailable(): boolean
   scan(onDevice: (device: GoProDevice) => void): Promise<void>
   stopScan(): Promise<void>
-  connect(deviceId: string, options?: { withWifi?: boolean }): Promise<GoProDevice>
+  connect(deviceId: string, options?: { withWifi?: boolean; pin?: string }): Promise<GoProDevice>
   disconnect(): Promise<void>
   startShutter(): Promise<void>
   stopShutter(): Promise<void>

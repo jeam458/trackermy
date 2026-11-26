@@ -1,13 +1,16 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { Camera, Loader2, X } from 'lucide-react'
 import { useGoProSession } from '@/hooks/useGoProSession'
 import { readPreferredGoProDevice } from '@/services/gopro/goproPreferredDevice'
 import type { GoProRidePhase } from '@/services/gopro/goproTypes'
 
 const DISMISS_KEY = 'patt:gopro-sync-prompt-dismissed'
+export const OPEN_CAMERA_MODAL_EVENT = 'patt:open-camera-modal'
+
 const HOME_PHASE: GoProRidePhase = {
   gpsRecording: false,
   gpsPaused: false,
@@ -31,40 +34,32 @@ function setSessionFlag(key: string) {
   }
 }
 
-/** Modal al abrir Descubrir: conecta la GoPro aquí. Si ya hay una guardada, se enlaza sola. */
+export function openCameraConnectModal() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_CAMERA_MODAL_EVENT))
+  }
+}
+
+/** Modal único para conectar cámara (al abrir Descubrir o al pulsar "Cámara" en el sidebar lateral izquierdo). */
 export function GoProSyncPrompt() {
+  const pathname = usePathname() || ''
   const gopro = useGoProSession(HOME_PHASE)
   const [open, setOpen] = useState(false)
-  const autoStarted = useRef(false)
-  const reconnectRef = useRef(gopro.reconnectPreferred)
-  const connectedRef = useRef(gopro.isConnected)
-  reconnectRef.current = gopro.reconnectPreferred
-  connectedRef.current = gopro.isConnected
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (connectedRef.current) {
-        if (!sessionFlag(DISMISS_KEY)) setOpen(true)
-        return
-      }
-      const preferred = readPreferredGoProDevice()
-      if (preferred && !autoStarted.current) {
-        autoStarted.current = true
-        void reconnectRef.current()
-      }
-      if (!sessionFlag(DISMISS_KEY)) setOpen(true)
-    }, 800)
-    return () => window.clearTimeout(timer)
+    const onOpenModal = () => setOpen(true)
+    window.addEventListener(OPEN_CAMERA_MODAL_EVENT, onOpenModal)
+    return () => window.removeEventListener(OPEN_CAMERA_MODAL_EVENT, onOpenModal)
   }, [])
 
   useEffect(() => {
-    if (!open || !gopro.isConnected) return
+    if (pathname !== '/dashboard') return
     const timer = window.setTimeout(() => {
-      setSessionFlag(DISMISS_KEY)
-      setOpen(false)
-    }, 1600)
+      // No reconectar automáticamente: el usuario abre el modal y pulsa Buscar cámara.
+      if (!sessionFlag(DISMISS_KEY)) setOpen(true)
+    }, 800)
     return () => window.clearTimeout(timer)
-  }, [open, gopro.isConnected])
+  }, [pathname])
 
   if (!open) return null
 
@@ -93,17 +88,15 @@ export function GoProSyncPrompt() {
             <div>
               <h2 id="gopro-home-title" className="text-base font-semibold text-white">
                 {gopro.isConnected
-                  ? 'GoPro lista'
+                  ? 'Cámara lista'
                   : connecting
-                    ? 'Conectando tu GoPro'
-                    : 'Conecta tu GoPro'}
+                    ? 'Conectando tu cámara'
+                    : 'Conecta tu cámara'}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
                 {gopro.isConnected
                   ? `${cameraLabel ?? 'La cámara'} quedó enlazada. La próxima vez que abras BLU3 se conecta sola.`
-                  : preferred
-                    ? `Enciende ${preferred.name} y déjala cerca. Si ya la enlazaste, BLU3 la busca al abrir la app.`
-                    : 'Enciéndela, con Bluetooth, y búscala aquí. Cuando la enlaces, la próxima vez se conecta sola al abrir BLU3.'}
+                  : 'Enciende la cámara y actívala en modo App / emparejamiento. Pulsa Buscar cámara para verla en la lista.'}
               </p>
             </div>
           </div>
@@ -129,22 +122,6 @@ export function GoProSyncPrompt() {
           </p>
         ) : (
           <div className="mt-4 space-y-3">
-            {preferred && !gopro.devices.length ? (
-              <button
-                type="button"
-                disabled={gopro.busy}
-                onClick={() => void gopro.reconnectPreferred()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-gdh-brand/35 bg-gdh-brand/15 px-3 py-3 text-sm font-semibold text-white hover:bg-gdh-brand/20 disabled:opacity-50"
-              >
-                {gopro.state === 'connecting' ? (
-                  <Loader2 size={16} className="animate-spin" aria-hidden />
-                ) : (
-                  <Camera size={16} aria-hidden />
-                )}
-                {gopro.state === 'connecting' ? `Conectando ${preferred.name}…` : `Conectar ${preferred.name}`}
-              </button>
-            ) : null}
-
             <button
               type="button"
               disabled={gopro.busy}
@@ -156,7 +133,7 @@ export function GoProSyncPrompt() {
               ) : (
                 <Camera size={16} aria-hidden />
               )}
-              {gopro.state === 'scanning' ? 'Buscando cámaras…' : 'Buscar GoPro'}
+              {gopro.state === 'scanning' ? 'Buscando cámaras…' : 'Buscar cámara'}
             </button>
 
             {gopro.devices.length > 0 ? (
@@ -169,7 +146,8 @@ export function GoProSyncPrompt() {
                       onClick={() => void gopro.connect(device.id)}
                       className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/5 px-3 py-3 text-left hover:bg-white/10 disabled:opacity-50"
                     >
-                      <span className="text-sm font-semibold text-white">{device.name}</span>
+                      <span className="block text-sm font-semibold text-white">{device.name}</span>
+                      <span className="mt-0.5 block font-mono text-[10px] text-slate-500">{device.id}</span>
                       <span className="text-xs font-medium text-gdh-brand-highlight">Conectar</span>
                     </button>
                   </li>
@@ -177,7 +155,7 @@ export function GoProSyncPrompt() {
               </ul>
             ) : (
               <p className="text-center text-xs text-slate-500">
-                HERO9 o posterior, encendida y con Bluetooth activo.
+                GoPro (HERO4 Session / HERO9+) o Insta360, con Bluetooth o Wi‑Fi activo.
               </p>
             )}
           </div>
@@ -192,6 +170,7 @@ export function GoProSyncPrompt() {
         </button>
         <Link
           href="/dashboard/gopro"
+          onClick={dismiss}
           className="mt-2 block text-center text-[11px] font-semibold text-gdh-brand-highlight underline-offset-2 hover:underline"
         >
           Abrir ajustes de la cámara
