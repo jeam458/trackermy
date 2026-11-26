@@ -67,6 +67,8 @@ export type OpenGoProPlugin = {
     allOk: boolean
   }>
   openAppPermissionSettings(): Promise<void>
+  /** Borra la caché WiFi de HERO4 y abre ajustes para eliminar una red duplicada. */
+  repairLegacyWifi(): Promise<void>
   listMedia(): Promise<{ items: GoProCameraMediaItem[] }>
   downloadMedia(options: { path: string }): Promise<{ files: GoProDownloadedClip[] }>
   downloadRideClips(options: {

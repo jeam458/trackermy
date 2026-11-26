@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import Link from 'next/link'
+import { useState } from 'react'
 import {
   ArrowLeft,
   Camera,
@@ -22,6 +23,7 @@ import {
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { useGoProLab } from '@/hooks/useGoProLab'
+import { OpenGoPro } from '@/plugins/openGoPro'
 import { cn } from '@/lib/utils'
 
 function LogLevelDot({ level }: { level: 'info' | 'ok' | 'error' }) {
@@ -39,6 +41,20 @@ function LogLevelDot({ level }: { level: 'info' | 'ok' | 'error' }) {
 
 export default function GoProLabPage() {
   const lab = useGoProLab()
+  const [repairingWifi, setRepairingWifi] = useState(false)
+  const [repairWifiError, setRepairWifiError] = useState<string | null>(null)
+
+  const repairWifi = async () => {
+    setRepairingWifi(true)
+    setRepairWifiError(null)
+    try {
+      await OpenGoPro.repairLegacyWifi()
+    } catch (error) {
+      setRepairWifiError(error instanceof Error ? error.message : 'No se pudo abrir los ajustes WiFi.')
+    } finally {
+      setRepairingWifi(false)
+    }
+  }
 
   return (
     <DashboardScreen
@@ -322,6 +338,24 @@ export default function GoProLabPage() {
             ))}
           </ul>
         ) : null}
+
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
+          <button
+            type="button"
+            disabled={repairingWifi}
+            onClick={() => void repairWifi()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/15 disabled:opacity-50"
+          >
+            <Wifi size={14} aria-hidden />
+            {repairingWifi ? 'Abriendo ajustes…' : 'Reparar WiFi Session'}
+          </button>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+            Si Android muestra dos redes con el mismo nombre, elimina la que dice «Revisa contraseña» y vuelve a emparejar la Session una vez.
+          </p>
+          {repairWifiError ? (
+            <p className="mt-1 text-[11px] text-red-300">{repairWifiError}</p>
+          ) : null}
+        </div>
 
         {!lab.mockEnabled ? (
           <button

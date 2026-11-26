@@ -111,6 +111,25 @@ public class OpenGoProPlugin extends Plugin {
   }
 
   @PluginMethod
+  public void repairLegacyWifi(PluginCall call) {
+    manager.clearLegacyWifiCredentials();
+    Activity act = getActivity();
+    if (act == null) {
+      call.reject("No hay Activity para abrir los ajustes WiFi.");
+      return;
+    }
+    act.runOnUiThread(
+        () -> {
+          try {
+            act.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+            call.resolve();
+          } catch (Exception e) {
+            call.reject(e.getMessage());
+          }
+        });
+  }
+
+  @PluginMethod
   public void scan(PluginCall call) {
     if (!ensurePerms(call)) return;
     io.execute(
@@ -390,6 +409,11 @@ public class OpenGoProPlugin extends Plugin {
                 && prep.wifiSsid != null
                 && !prep.wifiSsid.trim().isEmpty()
                 && !manager.hasActiveCameraWifiNetwork()) {
+              if (!manager.hasKnownLegacyWifiCredentials()) {
+                call.reject(
+                    "BLU3 conoce el nombre de la red, pero no su contraseña. Conéctate manualmente una vez o usa «Reparar WiFi Session» y vuelve a emparejar.");
+                return;
+              }
               pendingWifiSsid = prep.wifiSsid;
               pendingWifiPassword = prep.wifiPassword;
               pendingDevice = prep.device;
