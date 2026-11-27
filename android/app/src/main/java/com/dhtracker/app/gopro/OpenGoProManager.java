@@ -637,6 +637,7 @@ public class OpenGoProManager {
       if (firmware.toUpperCase(Locale.US).contains("HX")) {
         return "GoPro 6491 (WiFi activo)";
       }
+      return "GoPro WiFi (10.5.5.9)";
     } catch (Exception ignored) {
     }
     return null;
@@ -695,6 +696,7 @@ public class OpenGoProManager {
       // 3) Si Localización está desactivada Android puede ocultar SSID/BSSID. El firmware HX
       // confirma que la red 10.5.5.x activa es una HERO4 Session real.
       String activeName = detectActiveWifiCameraName();
+      Log.i(TAG, "collectWifiCameras activeNetwork=" + findActiveCameraNetwork() + " detect=" + activeName);
       if (activeName != null) {
         boolean alreadyListed = false;
         for (BleDevice device : found.values()) {
@@ -1265,6 +1267,7 @@ public class OpenGoProManager {
         if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
         if (ssidMatches || isCameraWifiNetwork(cm, net) || isCameraReachableOnNetwork(net)) {
           goproNetwork = net;
+          Log.i(TAG, "tryBind active net=" + net + " local=" + cameraLocalAddress(net) + " reachable=" + isCameraReachableOnNetwork(net));
           routeAppTrafficToCellular();
           Log.i(TAG, "WiFi cámara activa detectada por " + (ssidMatches ? "SSID" : "IP 10.5.5.x/192.168.42.x"));
           return true;
