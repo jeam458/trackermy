@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, Suspense } from 'react'
+import { Capacitor } from '@capacitor/core'
 import { animate } from 'animejs'
 import dynamic from 'next/dynamic'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -550,6 +551,12 @@ export default function RecordRoutePage() {
     userId: user?.id ?? null,
     hostName: user?.fullName ?? null,
   })
+
+  // Pedir ubicación al entrar a Grabar para que, al iniciar desde la GoPro, no espere permisos.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    void ensureLocationForRecording().catch(() => {})
+  }, [])
 
   const goPro = useGoProSession(
     {
