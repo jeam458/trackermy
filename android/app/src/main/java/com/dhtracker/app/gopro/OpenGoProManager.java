@@ -1263,7 +1263,7 @@ public class OpenGoProManager {
       for (Network net : networks) {
         NetworkCapabilities caps = cm.getNetworkCapabilities(net);
         if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
-        if (ssidMatches || isCameraWifiNetwork(cm, net)) {
+        if (ssidMatches || isCameraWifiNetwork(cm, net) || isCameraReachableOnNetwork(net)) {
           goproNetwork = net;
           routeAppTrafficToCellular();
           Log.i(TAG, "WiFi cámara activa detectada por " + (ssidMatches ? "SSID" : "IP 10.5.5.x/192.168.42.x"));
@@ -1348,8 +1348,8 @@ public class OpenGoProManager {
       if (networks == null) return null;
       for (Network net : networks) {
         NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            && isCameraWifiNetwork(cm, net)) {
+        if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
+        if (isCameraWifiNetwork(cm, net) || isCameraReachableOnNetwork(net)) {
           return net;
         }
       }
