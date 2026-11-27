@@ -602,14 +602,8 @@ public class OpenGoProManager {
       Log.w(TAG, "detectActive: sin red activa de cámara.");
       return null;
     }
-    InetAddress local = cameraLocalAddress(network);
-    if (local == null) {
-      Log.w(TAG, "detectActive: sin IP local en la red " + network);
-      return null;
-    }
-    Log.i(TAG, "detectActive: red=" + network + " local=" + local.getHostAddress());
-    try (Socket socket = new Socket()) {
-      socket.bind(new InetSocketAddress(local, 0));
+    Log.i(TAG, "detectActive: red=" + network);
+    try (Socket socket = network.getSocketFactory().createSocket()) {
       socket.connect(new InetSocketAddress("10.5.5.9", 80), 2500);
       socket.setSoTimeout(2500);
       OutputStream out = socket.getOutputStream();
@@ -1627,6 +1621,15 @@ public class OpenGoProManager {
   private void nativeSyncShutter() {
     if (gatt == null && goproNetwork == null) return;
     boolean want = shouldShutterBeActive();
+    // No reenviar REC/STOP si la cámara ya está en el estado real pedido.
+    if (want && lastEncoding) {
+      shutterDesired = true;
+      return;
+    }
+    if (!want && !lastEncoding) {
+      shutterDesired = false;
+      return;
+    }
     if (want == shutterDesired) return;
     if (!shutterSyncInFlight.compareAndSet(false, true)) return;
     try {
@@ -2393,10 +2396,16 @@ public class OpenGoProManager {
       for (int i = 0; i < 16; i++) {
         System.arraycopy(macBytes, 0, packet, 6 + i * 6, 6);
       }
-      InetAddress local = cameraLocalAddress();
       try (DatagramSocket socket = new DatagramSocket(null)) {
         socket.setBroadcast(true);
-        bindCameraDatagramSocket(socket, local);
+        InetAddress local = cameraLocalAddress();
+        if (local != null) {
+          try {
+            socket.bind(new InetSocketAddress(local, 0));
+          } catch (Exception e) {
+            Log.w(TAG, "Bind UDP local: " + e.getMessage());
+          }
+        }
         socket.send(new DatagramPacket(packet, packet.length, InetAddress.getByName("10.5.5.9"), 9));
         socket.send(new DatagramPacket(packet, packet.length, InetAddress.getByName("10.5.5.255"), 9));
         Log.i(TAG, "WoL enviado a 10.5.5.9 y 10.5.5.255:9");
@@ -2930,17 +2939,18 @@ public class OpenGoProManager {
 
   private Socket openCameraSocket(String host, int port, boolean https, int readTimeout)
       throws Exception {
-    InetAddress local = cameraLocalAddress();
-    if (local == null) {
-      throw new Exception("No se encontró la IP local del WiFi de la cámara (10.5.5.x/192.168.42.x).");
+    Socket raw;
+    if (goproNetwork != null) {
+      raw = goproNetwork.getSocketFactory().createSocket();
+    } else {
+      raw = new Socket();
     }
-    Socket raw = new Socket();
     String previousDisabledAlgorithms = null;
     try {
-      bindCameraSocket(raw);
+      raw.setReuseAddress(true);
       raw.connect(new InetSocketAddress(host, port), 10_000);
       raw.setSoTimeout(readTimeout);
-      Log.i(TAG, "Camera TCP " + local.getHostAddress() + " -> " + host + ":" + port);
+      Log.i(TAG, "Camera TCP " + host + ":" + port + " via " + (goproNetwork != null ? "GoPro WiFi" : "default"));
       if (!https) return raw;
       previousDisabledAlgorithms = allowLegacyTlsForHero4();
       SSLContext ssl;

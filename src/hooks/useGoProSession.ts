@@ -158,6 +158,14 @@ export function useGoProSession(
       return
     }
     const want = shouldGoProShutterBeActive(phaseRef.current)
+    if (want && lastEncodingRef.current) {
+      desiredShutterRef.current = true
+      return
+    }
+    if (!want && !lastEncodingRef.current) {
+      desiredShutterRef.current = false
+      return
+    }
     if (want === desiredShutterRef.current) return
     shutterInFlightRef.current = true
     try {
