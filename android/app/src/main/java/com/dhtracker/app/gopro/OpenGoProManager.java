@@ -598,8 +598,16 @@ public class OpenGoProManager {
 
   private String detectActiveWifiCameraName() {
     Network network = findActiveCameraNetwork();
+    if (network == null) {
+      Log.w(TAG, "detectActive: sin red activa de cámara.");
+      return null;
+    }
     InetAddress local = cameraLocalAddress(network);
-    if (local == null) return null;
+    if (local == null) {
+      Log.w(TAG, "detectActive: sin IP local en la red " + network);
+      return null;
+    }
+    Log.i(TAG, "detectActive: red=" + network + " local=" + local.getHostAddress());
     try (Socket socket = new Socket()) {
       socket.bind(new InetSocketAddress(local, 0));
       socket.connect(new InetSocketAddress("10.5.5.9", 80), 2500);
@@ -638,7 +646,8 @@ public class OpenGoProManager {
         return "GoPro 6491 (WiFi activo)";
       }
       return "GoPro WiFi (10.5.5.9)";
-    } catch (Exception ignored) {
+    } catch (Exception e) {
+      Log.w(TAG, "detectActive: " + e.getMessage());
     }
     return null;
   }
