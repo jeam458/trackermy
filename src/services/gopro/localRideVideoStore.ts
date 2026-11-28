@@ -15,6 +15,8 @@ export type LocalRideClip = {
   uploadedAt?: number
   /** Desfase vídeo ↔ GPS (ms) para sincronización. */
   videoGpsOffsetMs?: number
+  /** Rotación de vista (0/90/180/270) guardada por el usuario. */
+  rotationDeg?: number
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -58,6 +60,25 @@ export async function markLocalRideClipUploaded(id: string): Promise<void> {
     req.onerror = () => reject(req.error ?? new Error('No se pudo leer el clip'))
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error('No se pudo marcar el clip'))
+  })
+}
+
+export async function updateLocalRideClipRotation(
+  id: string,
+  rotationDeg: number,
+): Promise<void> {
+  const db = await openDb()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const req = store.get(id)
+    req.onsuccess = () => {
+      const row = req.result as LocalRideClip | undefined
+      if (row) store.put({ ...row, rotationDeg })
+    }
+    req.onerror = () => reject(req.error ?? new Error('No se pudo leer el clip'))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('No se pudo guardar la rotación'))
   })
 }
 

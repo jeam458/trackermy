@@ -2,14 +2,18 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, Film, Share2, BarChart3 } from 'lucide-react'
+import { ArrowLeft, Film, Share2, BarChart3, RotateCw } from 'lucide-react'
 import {
   DashboardAppTopBar,
   DashboardAppTopBarHeading,
   DASHBOARD_APP_TOP_BAR_ICON_BUTTON_CLASS,
 } from '@/app/dashboard/components/DashboardAppTopBar'
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
-import { listLocalRideClips, type LocalRideClip } from '@/services/gopro/localRideVideoStore'
+import {
+  listLocalRideClips,
+  updateLocalRideClipRotation,
+  type LocalRideClip,
+} from '@/services/gopro/localRideVideoStore'
 import { VideoGalleryThumb } from '@/components/routes/VideoGalleryThumb'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -45,12 +49,26 @@ export default function RideGalleryPage() {
   const [loading, setLoading] = useState(true)
   const [sharingId, setSharingId] = useState<string | null>(null)
   const [playingId, setPlayingId] = useState<string | null>(null)
+  const [rotations, setRotations] = useState<Record<string, number>>({})
+
+  const rotateClip = async (clip: LocalRideClip) => {
+    const next = ((rotations[clip.id] ?? clip.rotationDeg ?? 0) + 90) % 360
+    setRotations((prev) => ({ ...prev, [clip.id]: next }))
+    try {
+      await updateLocalRideClipRotation(clip.id, next)
+    } catch {
+      toast.error('No se pudo guardar la rotación')
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
     void listLocalRideClips()
       .then((rows) => {
-        if (!cancelled) setClips(rows)
+        if (!cancelled) {
+          setClips(rows)
+          setRotations(Object.fromEntries(rows.map((c) => [c.id, c.rotationDeg ?? 0])))
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -96,6 +114,7 @@ export default function RideGalleryPage() {
                   autoPlay
                   playsInline
                   className="aspect-video w-full bg-black object-contain"
+                  style={{ transform: `rotate(${rotations[c.id] ?? 0}deg)` }}
                   preload="auto"
                 />
               ) : (
@@ -103,6 +122,7 @@ export default function RideGalleryPage() {
                   type="button"
                   onClick={() => setPlayingId(c.id)}
                   className="relative block aspect-video w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80"
+                  style={{ transform: `rotate(${rotations[c.id] ?? 0}deg)` }}
                   aria-label={`Reproducir ${c.name}`}
                 >
                   <VideoGalleryThumb
@@ -131,6 +151,14 @@ export default function RideGalleryPage() {
                       Intento
                     </Link>
                   ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void rotateClip(c)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
+                  >
+                    <RotateCw size={13} aria-hidden />
+                    Girar
+                  </button>
                   <button
                     type="button"
                     disabled={sharingId === c.id}
