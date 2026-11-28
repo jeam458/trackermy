@@ -62,6 +62,20 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.media3.common.Effect;
+import androidx.media3.common.MediaItem;
+import androidx.media3.effect.Brightness;
+import androidx.media3.effect.Contrast;
+import androidx.media3.effect.HslAdjustment;
+import androidx.media3.effect.ScaleAndRotateTransformation;
+import androidx.media3.transformer.EditedMediaItem;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.Transformer;
+
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -2878,6 +2892,84 @@ public class OpenGoProManager {
     } finally {
       extractor.release();
     }
+  }
+
+  /** Re-codifica un MP4 aplicando rotación y filtros básicos con Media3 Transformer. */
+  public String editVideo(
+      String inputPath, int rotationDeg, float brightness, float contrast, float saturation)
+      throws Exception {
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      throw new Exception("Falta la ruta del vídeo.");
+    }
+    File input = new File(inputPath.trim());
+    if (!input.isFile()) throw new Exception("El vídeo no existe.");
+
+    File output =
+        new File(
+            input.getParentFile(),
+            "edited_" + System.currentTimeMillis() + "_" + input.getName());
+    if (output.getParentFile() != null) output.getParentFile().mkdirs();
+
+    final CountDownLatch latch = new CountDownLatch(1);
+    final Exception[] error = new Exception[1];
+
+    Runnable task =
+        () -> {
+          try {
+            androidx.media3.common.MediaItem mediaItem = androidx.media3.common.MediaItem.fromUri(Uri.fromFile(input));
+            java.util.List<Effect> effects = new java.util.ArrayList<>();
+            int rotation = ((rotationDeg % 360) + 360) % 360;
+            if (rotation != 0) {
+              effects.add(
+                  new ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation).build());
+            }
+            if (Math.abs(brightness) > 0.001f) {
+              effects.add(new Brightness(brightness));
+            }
+            if (Math.abs(contrast - 1f) > 0.001f) {
+              effects.add(new Contrast(contrast));
+            }
+            if (Math.abs(saturation - 1f) > 0.001f) {
+              effects.add(
+                  new HslAdjustment.Builder().adjustSaturation(saturation - 1f).build());
+            }
+            androidx.media3.transformer.Effects editedEffects =
+                new androidx.media3.transformer.Effects(
+                    java.util.Collections.emptyList(), effects);
+            EditedMediaItem edited =
+                new EditedMediaItem.Builder(mediaItem).setEffects(editedEffects).build();
+
+            Transformer transformer = new Transformer.Builder(appContext).build();
+            transformer.addListener(
+                new Transformer.Listener() {
+                  @Override
+                  public void onTransformationCompleted(androidx.media3.common.MediaItem mediaItem) {
+                    latch.countDown();
+                  }
+
+                  @Override
+                  public void onTransformationError(
+                      androidx.media3.common.MediaItem mediaItem, androidx.media3.transformer.TransformationException exception) {
+                    error[0] = exception;
+                    latch.countDown();
+                  }
+                });
+            transformer.start(edited, output.getAbsolutePath());
+          } catch (Exception e) {
+            error[0] = e;
+            latch.countDown();
+          }
+        };
+
+    new Handler(Looper.getMainLooper()).post(task);
+    if (!latch.await(120, TimeUnit.SECONDS)) {
+      throw new Exception("Tiempo agotado al editar el vídeo.");
+    }
+    if (error[0] != null) throw error[0];
+    if (!output.isFile() || output.length() <= 0) {
+      throw new Exception("No se pudo generar el vídeo editado.");
+    }
+    return output.getAbsolutePath();
   }
 
   private void copyTrack(

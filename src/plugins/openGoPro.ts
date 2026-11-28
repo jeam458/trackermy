@@ -84,6 +84,14 @@ export type OpenGoProPlugin = {
   getVideoRotation(options: { path: string }): Promise<{ degrees: number }>
   /** Reescribe un MP4 aplicando rotación (0/90/180/270) sin re-codificar. */
   rotateVideo(options: { inputPath: string; degrees: number }): Promise<{ path: string }>
+  /** Re-codifica un MP4 con rotación y filtros básicos (brightness, contrast, saturation). */
+  editVideo(options: {
+    inputPath: string
+    degrees: number
+    brightness?: number
+    contrast?: number
+    saturation?: number
+  }): Promise<{ path: string }>
   syncRidePhase(options: {
     gpsRecording: boolean
     gpsPaused: boolean

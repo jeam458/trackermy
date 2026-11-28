@@ -54,6 +54,32 @@ export default function RideGalleryPage() {
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [rotations, setRotations] = useState<Record<string, number>>({})
   const [savingRotationId, setSavingRotationId] = useState<string | null>(null)
+  const [savingEnhancedId, setSavingEnhancedId] = useState<string | null>(null)
+
+  const saveEnhancedClip = async (clip: LocalRideClip) => {
+    const degrees = rotations[clip.id] ?? clip.rotationDeg ?? 0
+    setSavingEnhancedId(clip.id)
+    try {
+      const { path } = await OpenGoPro.editVideo({
+        inputPath: clip.path,
+        degrees,
+        brightness: 0.08,
+        contrast: 1.08,
+        saturation: 1.12,
+      })
+      const webSrc = Capacitor.convertFileSrc(path.startsWith('file:') ? path : `file://${path}`)
+      const updated: LocalRideClip = { ...clip, path, webSrc, rotationDeg: 0 }
+      await saveLocalRideClips([updated])
+      setClips((prev) => prev.map((c) => (c.id === clip.id ? updated : c)))
+      setRotations((prev) => ({ ...prev, [clip.id]: 0 }))
+      toast.success('Vídeo mejorado', 'Se aplicaron rotación y filtros.')
+    } catch (error) {
+      toast.error('No se pudo mejorar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setSavingEnhancedId(null)
+    }
+  }
+
 
   const saveRotatedClip = async (clip: LocalRideClip) => {
     const degrees = rotations[clip.id] ?? clip.rotationDeg ?? 0
@@ -193,6 +219,24 @@ export default function RideGalleryPage() {
                   >
                     <RotateCw size={13} aria-hidden />
                     {savingRotationId === c.id ? 'Guardando…' : 'Guardar rotado'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEnhancedId === c.id}
+                    onClick={() => void saveEnhancedClip(c)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/15 disabled:opacity-50"
+                  >
+                    <RotateCw size={13} aria-hidden />
+                    {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEnhancedId === c.id}
+                    onClick={() => void saveEnhancedClip(c)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/15 disabled:opacity-50"
+                  >
+                    <RotateCw size={13} aria-hidden />
+                    {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
                   </button>
                   <button
                     type="button"
