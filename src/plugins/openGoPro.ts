@@ -82,6 +82,8 @@ export type OpenGoProPlugin = {
   }): Promise<{ contentUri: string; displayName: string }>
   /** Rotación embebida del archivo (0 | 90 | 180 | 270). */
   getVideoRotation(options: { path: string }): Promise<{ degrees: number }>
+  /** Reescribe un MP4 aplicando rotación (0/90/180/270) sin re-codificar. */
+  rotateVideo(options: { inputPath: string; degrees: number }): Promise<{ path: string }>
   syncRidePhase(options: {
     gpsRecording: boolean
     gpsPaused: boolean

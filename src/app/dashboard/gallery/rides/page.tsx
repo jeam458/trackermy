@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import Link from 'next/link'
 import { ArrowLeft, Film, Share2, BarChart3, RotateCw } from 'lucide-react'
 import {
@@ -11,9 +12,11 @@ import {
 import { DashboardScreen } from '@/app/dashboard/components/DashboardScreen'
 import {
   listLocalRideClips,
+  saveLocalRideClips,
   updateLocalRideClipRotation,
   type LocalRideClip,
 } from '@/services/gopro/localRideVideoStore'
+import { OpenGoPro } from '@/plugins/openGoPro'
 import { VideoGalleryThumb } from '@/components/routes/VideoGalleryThumb'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -50,6 +53,29 @@ export default function RideGalleryPage() {
   const [sharingId, setSharingId] = useState<string | null>(null)
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [rotations, setRotations] = useState<Record<string, number>>({})
+  const [savingRotationId, setSavingRotationId] = useState<string | null>(null)
+
+  const saveRotatedClip = async (clip: LocalRideClip) => {
+    const degrees = rotations[clip.id] ?? clip.rotationDeg ?? 0
+    if (degrees === 0) {
+      toast.info('Sin rotación', 'Gira el vídeo antes de guardar la copia.')
+      return
+    }
+    setSavingRotationId(clip.id)
+    try {
+      const { path } = await OpenGoPro.rotateVideo({ inputPath: clip.path, degrees })
+      const webSrc = Capacitor.convertFileSrc(path.startsWith('file:') ? path : `file://${path}`)
+      const updated: LocalRideClip = { ...clip, path, webSrc, rotationDeg: 0 }
+      await saveLocalRideClips([updated])
+      setClips((prev) => prev.map((c) => (c.id === clip.id ? updated : c)))
+      setRotations((prev) => ({ ...prev, [clip.id]: 0 }))
+      toast.success('Vídeo guardado', 'La rotación se aplicó al archivo.')
+    } catch (error) {
+      toast.error('No se pudo rotar', error instanceof Error ? error.message : undefined)
+    } finally {
+      setSavingRotationId(null)
+    }
+  }
 
   const rotateClip = async (clip: LocalRideClip) => {
     const next = ((rotations[clip.id] ?? clip.rotationDeg ?? 0) + 90) % 360
@@ -158,6 +184,15 @@ export default function RideGalleryPage() {
                   >
                     <RotateCw size={13} aria-hidden />
                     Girar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingRotationId === c.id || (rotations[c.id] ?? 0) === 0}
+                    onClick={() => void saveRotatedClip(c)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/15 disabled:opacity-50"
+                  >
+                    <RotateCw size={13} aria-hidden />
+                    {savingRotationId === c.id ? 'Guardando…' : 'Guardar rotado'}
                   </button>
                   <button
                     type="button"

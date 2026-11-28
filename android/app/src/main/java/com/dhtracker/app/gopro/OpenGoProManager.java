@@ -60,6 +60,12 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.Security;
@@ -2810,6 +2816,83 @@ public class OpenGoProManager {
 
   private void downloadFile(String path, File dest) throws Exception {
     httpBodyFullUrl(httpBase + path, "GET", null, true, dest);
+  }
+
+  /** Reescribe un MP4 aplicando una rotación sin re-codificar (orientation hint). */
+  public String rotateVideo(String inputPath, int degrees) throws Exception {
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      throw new Exception("Falta la ruta del vídeo.");
+    }
+    int normalized = ((degrees % 360) + 360) % 360;
+    if (normalized % 90 != 0) throw new Exception("Rotación no válida.");
+
+    File input = new File(inputPath.trim());
+    if (!input.isFile()) throw new Exception("El vídeo no existe.");
+
+    File output =
+        new File(
+            input.getParentFile(),
+            "rotated_" + System.currentTimeMillis() + "_" + input.getName());
+    if (output.getParentFile() != null) output.getParentFile().mkdirs();
+
+    MediaExtractor extractor = new MediaExtractor();
+    try {
+      extractor.setDataSource(input.getAbsolutePath());
+      int videoTrack = -1;
+      int audioTrack = -1;
+      for (int i = 0; i < extractor.getTrackCount(); i++) {
+        MediaFormat format = extractor.getTrackFormat(i);
+        String mime = format.getString(MediaFormat.KEY_MIME);
+        if (mime == null) continue;
+        if (mime.startsWith("video/") && videoTrack < 0) videoTrack = i;
+        else if (mime.startsWith("audio/") && audioTrack < 0) audioTrack = i;
+      }
+      if (videoTrack < 0) throw new Exception("El vídeo no tiene pista de video.");
+
+      MediaMuxer muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+      muxer.setOrientationHint(normalized);
+      int outVideo = muxer.addTrack(extractor.getTrackFormat(videoTrack));
+      int outAudio = -1;
+      if (audioTrack >= 0) {
+        outAudio = muxer.addTrack(extractor.getTrackFormat(audioTrack));
+      }
+      muxer.start();
+
+      ByteBuffer buffer = ByteBuffer.allocate(1024 * 1024);
+      MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+      if (videoTrack >= 0) {
+        extractor.selectTrack(videoTrack);
+        copyTrack(extractor, outVideo, muxer, buffer, info);
+        extractor.unselectTrack(videoTrack);
+      }
+      if (audioTrack >= 0) {
+        extractor.selectTrack(audioTrack);
+        copyTrack(extractor, outAudio, muxer, buffer, info);
+        extractor.unselectTrack(audioTrack);
+      }
+
+      muxer.stop();
+      muxer.release();
+      if (output.length() <= 0) throw new Exception("No se pudo generar el vídeo rotado.");
+      return output.getAbsolutePath();
+    } finally {
+      extractor.release();
+    }
+  }
+
+  private void copyTrack(
+      MediaExtractor extractor, int trackIndex, MediaMuxer muxer, ByteBuffer buffer, MediaCodec.BufferInfo info)
+      throws Exception {
+    while (true) {
+      int sampleSize = extractor.readSampleData(buffer, 0);
+      if (sampleSize < 0) break;
+      info.offset = 0;
+      info.size = sampleSize;
+      info.presentationTimeUs = extractor.getSampleTime();
+      info.flags = extractor.getSampleFlags();
+      muxer.writeSampleData(trackIndex, buffer, info);
+      extractor.advance();
+    }
   }
 
   /**
