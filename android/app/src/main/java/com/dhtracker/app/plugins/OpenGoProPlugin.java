@@ -796,6 +796,29 @@ public class OpenGoProPlugin extends Plugin {
   }
 
   @PluginMethod
+  public void compressVideo(PluginCall call) {
+    String inputPath = call.getString("inputPath");
+    Integer maxDimension = call.getInt("maxDimension", 720);
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      call.reject("Falta inputPath del vídeo.");
+      return;
+    }
+    io.execute(
+        () -> {
+          try {
+            String out =
+                manager.compressVideo(
+                    inputPath.trim(), maxDimension != null ? maxDimension : 720);
+            JSObject ret = new JSObject();
+            ret.put("path", out);
+            call.resolve(ret);
+          } catch (Exception e) {
+            call.reject(e.getMessage());
+          }
+        });
+  }
+
+  @PluginMethod
   public void editVideo(PluginCall call) {
     String inputPath = call.getString("inputPath");
     Integer degrees = call.getInt("degrees", 0);
