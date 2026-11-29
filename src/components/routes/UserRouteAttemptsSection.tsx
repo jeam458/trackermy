@@ -15,6 +15,8 @@ import {
   Sparkles,
   MapPin,
   Film,
+  Play,
+  X,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
@@ -86,6 +88,7 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
   const [replayBusy, setReplayBusy] = useState<string | null>(null)
   const [reelBusy, setReelBusy] = useState<string | null>(null)
   const [videoDurationByAttempt, setVideoDurationByAttempt] = useState<Record<string, number>>({})
+  const [mediaViewer, setMediaViewer] = useState<{ url: string; kind: 'video' | 'photo' } | null>(null)
 
   const load = useCallback(async () => {
     const supabase = createClient()
@@ -385,12 +388,21 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                   <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">Multimedia</p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {a.video_url && !gallery.some((g) => g.public_url === a.video_url) && (
-                      <div className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMediaViewer({
+                            kind: routePreviewIsVideo(a.video_url ?? '') ? 'video' : 'photo',
+                            url: a.video_url as string,
+                          })
+                        }
+                        className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80"
+                      >
                         {routePreviewIsVideo(a.video_url) ? (
                           <VideoGalleryThumb
                             videoUrl={a.video_url}
                             showPlayBadge
-                            pointerEventsNone={false}
+                            pointerEventsNone
                             className="absolute inset-0"
                             onDurationSec={(d) =>
                               setVideoDurationByAttempt((prev) => ({
@@ -401,17 +413,24 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                           />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={a.video_url} alt="" className="w-full h-full object-cover" />
+                          <img src={a.video_url} alt="" className="w-full h-full object-cover pointer-events-none" />
                         )}
                         <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
                           <Video size={10} /> Principal
                         </span>
-                      </div>
+                      </button>
                     )}
                     {gallery.map((m) => (
-                      <div
+                      <button
                         key={m.id}
-                        className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10"
+                        type="button"
+                        onClick={() =>
+                          setMediaViewer({
+                            kind: m.kind === 'video' || routePreviewIsVideo(m.public_url) ? 'video' : 'photo',
+                            url: m.public_url,
+                          })
+                        }
+                        className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80"
                       >
                         {m.kind === 'video' || routePreviewIsVideo(m.public_url) ? (
                           <VideoGalleryThumb
@@ -419,7 +438,7 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                             posterUrl={m.poster_url}
                             previewUrl={m.preview_url}
                             showPlayBadge
-                            pointerEventsNone={false}
+                            pointerEventsNone
                             className="absolute inset-0"
                             onDurationSec={(d) =>
                               setVideoDurationByAttempt((prev) => ({
@@ -430,12 +449,12 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                           />
                         ) : (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={m.public_url} alt="" className="w-full h-full object-cover" />
+                          <img src={m.public_url} alt="" className="w-full h-full object-cover pointer-events-none" />
                         )}
                         <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
                           {m.kind === 'video' ? <Video size={10} /> : <ImageIcon size={10} />}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -685,6 +704,43 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
           .
         </p>
       </div>
+
+      {mediaViewer && (
+        <div
+          className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setMediaViewer(null)}
+        >
+          <div className="w-full max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="truncate text-sm font-medium text-white">
+                {mediaViewer.kind === 'video' ? 'Vídeo de bajada' : 'Foto de bajada'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setMediaViewer(null)}
+                className="rounded-lg border border-white/15 bg-white/5 p-2 text-slate-200 hover:bg-white/10"
+                aria-label="Cerrar vídeo"
+              >
+                <X size={16} aria-hidden />
+              </button>
+            </div>
+            {mediaViewer.kind === 'video' ? (
+              // eslint-disable-next-line jsx-a11y/media-has-caption
+              <video
+                src={mediaViewer.url}
+                controls
+                autoPlay
+                playsInline
+                className="aspect-video w-full rounded-xl bg-black object-contain"
+                preload="auto"
+              />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={mediaViewer.url} alt="" className="max-h-[70vh] w-full rounded-xl object-contain" />
+            )}
+          </div>
+        </div>
+      )}
     </section>
   )
 }
