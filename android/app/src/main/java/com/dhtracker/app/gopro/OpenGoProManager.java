@@ -2972,6 +2972,77 @@ public class OpenGoProManager {
     return output.getAbsolutePath();
   }
 
+  /** Re-codifica a una copia ligera para compartir, manteniendo la mejor calidad razonable. */
+  public String compressVideo(String inputPath, int maxDimension) throws Exception {
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      throw new Exception("Falta la ruta del vídeo.");
+    }
+    File input = new File(inputPath.trim());
+    if (!input.isFile()) throw new Exception("El vídeo no existe.");
+
+    int height = maxDimension > 0 ? maxDimension : 720;
+    File output =
+        new File(
+            input.getParentFile(),
+            "compressed_" + System.currentTimeMillis() + "_" + input.getName());
+    if (output.getParentFile() != null) output.getParentFile().mkdirs();
+
+    final CountDownLatch latch = new CountDownLatch(1);
+    final Exception[] error = new Exception[1];
+
+    Runnable task =
+        () -> {
+          try {
+              androidx.media3.common.MediaItem mediaItem = androidx.media3.common.MediaItem.fromUri(Uri.fromFile(input));
+            androidx.media3.transformer.TransformationRequest.Builder requestBuilder =
+                new androidx.media3.transformer.TransformationRequest.Builder()
+                    .setVideoMimeType("video/avc")
+                    .setAudioMimeType("audio/mp4a-latm");
+            try {
+              java.lang.reflect.Method setResolution =
+                  androidx.media3.transformer.TransformationRequest.Builder.class.getDeclaredMethod(
+                      "setResolution", int.class);
+              setResolution.setAccessible(true);
+              setResolution.invoke(requestBuilder, height);
+            } catch (Exception ignored) {
+              Log.w(TAG, "No se pudo forzar altura de salida; se usará la del origen.");
+            }
+            androidx.media3.transformer.TransformationRequest request = requestBuilder.build();
+            Transformer transformer =
+                new Transformer.Builder(appContext).setTransformationRequest(request).build();
+            transformer.addListener(
+                new Transformer.Listener() {
+                  @Override
+                  public void onTransformationCompleted(androidx.media3.common.MediaItem mediaItem) {
+                    latch.countDown();
+                  }
+
+                  @Override
+                  public void onTransformationError(
+                      androidx.media3.common.MediaItem mediaItem,
+                      androidx.media3.transformer.TransformationException exception) {
+                    error[0] = exception;
+                    latch.countDown();
+                  }
+                });
+            transformer.start(mediaItem, output.getAbsolutePath());
+          } catch (Exception e) {
+            error[0] = e;
+            latch.countDown();
+          }
+        };
+
+    new Handler(Looper.getMainLooper()).post(task);
+    if (!latch.await(180, TimeUnit.SECONDS)) {
+      throw new Exception("Tiempo agotado al comprimir el vídeo.");
+    }
+    if (error[0] != null) throw error[0];
+    if (!output.isFile() || output.length() <= 0) {
+      throw new Exception("No se pudo generar el vídeo comprimido.");
+    }
+    return output.getAbsolutePath();
+  }
+
   private void copyTrack(
       MediaExtractor extractor, int trackIndex, MediaMuxer muxer, ByteBuffer buffer, MediaCodec.BufferInfo info)
       throws Exception {

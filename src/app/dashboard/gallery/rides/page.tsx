@@ -59,6 +59,24 @@ export default function RideGalleryPage() {
   const [rotations, setRotations] = useState<Record<string, number>>({})
   const [savingRotationId, setSavingRotationId] = useState<string | null>(null)
   const [savingEnhancedId, setSavingEnhancedId] = useState<string | null>(null)
+  const [compressingId, setCompressingId] = useState<string | null>(null)
+
+  const compressClip = async (clip: LocalRideClip) => {
+    setCompressingId(clip.id)
+    try {
+      const { path } = await OpenGoPro.compressVideo({ inputPath: clip.path, maxDimension: 720 })
+      const webSrc = Capacitor.convertFileSrc(path.startsWith('file:') ? path : `file://${path}`)
+      const updated: LocalRideClip = { ...clip, path, webSrc, rotationDeg: 0 }
+      await saveLocalRideClips([updated])
+      setClips((prev) => prev.map((c) => (c.id === clip.id ? updated : c)))
+      setRotations((prev) => ({ ...prev, [clip.id]: 0 }))
+      toast.success('Vídeo comprimido', 'Copia ligera lista para compartir.')
+    } catch (error) {
+      toast.error('No se pudo comprimir', error instanceof Error ? error.message : undefined)
+    } finally {
+      setCompressingId(null)
+    }
+  }
 
   const saveEnhancedClip = async (clip: LocalRideClip) => {
     const degrees = rotations[clip.id] ?? clip.rotationDeg ?? 0
@@ -235,6 +253,15 @@ export default function RideGalleryPage() {
                       >
                         <RotateCw size={13} aria-hidden />
                         {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={compressingId === c.id}
+                        onClick={() => void compressClip(c)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/15 disabled:opacity-50"
+                      >
+                        <RotateCw size={13} aria-hidden />
+                        {compressingId === c.id ? 'Comprimiendo…' : 'Comprimir'}
                       </button>
                     </>
                   ) : (

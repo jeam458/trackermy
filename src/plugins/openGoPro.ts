@@ -92,6 +92,8 @@ export type OpenGoProPlugin = {
     contrast?: number
     saturation?: number
   }): Promise<{ path: string }>
+  /** Re-codifica a una copia ligera para compartir/descargar. */
+  compressVideo(options: { inputPath: string; maxDimension?: number }): Promise<{ path: string }>
   syncRidePhase(options: {
     gpsRecording: boolean
     gpsPaused: boolean
