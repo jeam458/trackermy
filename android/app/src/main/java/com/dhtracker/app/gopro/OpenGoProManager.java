@@ -168,6 +168,10 @@ public class OpenGoProManager {
     void onEncoding(boolean active);
   }
 
+  public interface DownloadProgressListener {
+    void onProgress(String phase, long current, long total);
+  }
+
   /** La HERO4 Session está esperando el PIN WiFi de primer emparejamiento. */
   public static class PairingPinRequiredException extends Exception {
     public PairingPinRequiredException() {
@@ -257,6 +261,7 @@ public class OpenGoProManager {
   private final AtomicBoolean keepAliveOn = new AtomicBoolean(false);
   private PowerManager.WakeLock rideWakeLock;
   private EncodingListener encodingListener;
+  private DownloadProgressListener downloadProgressListener;
   private boolean lastEncoding = false;
   private volatile int lastBatteryPercent = -1;
   private volatile boolean lastBusy = false;
@@ -319,6 +324,10 @@ public class OpenGoProManager {
 
   public void setEncodingListener(EncodingListener listener) {
     this.encodingListener = listener;
+  }
+
+  public void setDownloadProgressListener(DownloadProgressListener listener) {
+    this.downloadProgressListener = listener;
   }
 
   public String connectedName() {
@@ -3122,7 +3131,11 @@ public class OpenGoProManager {
         File parent = dest.getParentFile();
         if (parent != null) parent.mkdirs();
         try (FileOutputStream fileOut = new FileOutputStream(dest)) {
-          copyHttpBody(in, fileOut, chunked, contentLength);
+          OutputStream progressOut =
+              downloadProgressListener == null
+                  ? fileOut
+                  : new ProgressOutputStream(fileOut, downloadProgressListener, "download", contentLength);
+          copyHttpBody(in, progressOut, chunked, contentLength);
         }
         return dest.getAbsolutePath();
       }
@@ -3318,6 +3331,49 @@ public class OpenGoProManager {
       if (line.size() > 16_384) throw new IOException("Cabecera HTTP demasiado larga.");
     }
     return line.size() == 0 ? null : line.toString(StandardCharsets.US_ASCII.name());
+  }
+
+  private static final class ProgressOutputStream extends OutputStream {
+    private final OutputStream delegate;
+    private final DownloadProgressListener listener;
+    private final String phase;
+    private final long total;
+    private long current;
+
+    ProgressOutputStream(OutputStream delegate, DownloadProgressListener listener, String phase, long total) {
+      this.delegate = delegate;
+      this.listener = listener;
+      this.phase = phase;
+      this.total = total;
+    }
+
+    @Override
+    public void write(int b) throws IOException {
+      delegate.write(b);
+      current++;
+      report();
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
+      delegate.write(b, off, len);
+      current += len;
+      report();
+    }
+
+    @Override
+    public void flush() throws IOException {
+      delegate.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      delegate.close();
+    }
+
+    private void report() {
+      if (listener != null) listener.onProgress(phase, current, total);
+    }
   }
 
   private static void copyHttpBody(

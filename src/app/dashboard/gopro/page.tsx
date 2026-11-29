@@ -495,6 +495,29 @@ export default function GoProLabPage() {
           </button>
         </div>
 
+        {lab.downloadProgress && (
+          <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+            <p className="text-xs text-slate-300">
+              Descargando vídeo…
+              {lab.downloadProgress.total > 0 && (
+                <span className="ml-2 font-mono tabular-nums text-gdh-brand-highlight">
+                  {Math.round((lab.downloadProgress.current / lab.downloadProgress.total) * 100)}%
+                </span>
+              )}
+            </p>
+            {lab.downloadProgress.total > 0 && (
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gdh-brand-highlight transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, (lab.downloadProgress.current / lab.downloadProgress.total) * 100)}%`,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {lab.cameraMedia.length > 0 ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-[11px]">

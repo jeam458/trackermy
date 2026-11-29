@@ -62,6 +62,14 @@ public class OpenGoProPlugin extends Plugin {
           ev.put("active", active);
           notifyListeners("encodingActive", ev);
         });
+    manager.setDownloadProgressListener(
+        (phase, current, total) -> {
+          JSObject ev = new JSObject();
+          ev.put("phase", phase);
+          ev.put("current", current);
+          ev.put("total", total);
+          notifyListeners("downloadProgress", ev);
+        });
   }
 
   @PluginMethod

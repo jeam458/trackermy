@@ -57,9 +57,31 @@ export function useGoProLab() {
     wifiBound: boolean
     busy: boolean
   } | null>(null)
+  const [downloadProgress, setDownloadProgress] = useState<{
+    current: number
+    total: number
+  } | null>(null)
 
   const connectedRef = useRef(false)
   const encodingUnsubRef = useRef<(() => void) | null>(null)
+  const downloadProgressUnsubRef = useRef<{ remove: () => Promise<void> } | null>(null)
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    let cancelled = false
+    void OpenGoPro.addListener('downloadProgress', (ev) => {
+      if (cancelled) return
+      setDownloadProgress({ current: ev.current, total: ev.total })
+    }).then((handle) => {
+      if (cancelled) void handle.remove()
+      else downloadProgressUnsubRef.current = handle
+    })
+    return () => {
+      cancelled = true
+      void downloadProgressUnsubRef.current?.remove()
+      downloadProgressUnsubRef.current = null
+    }
+  }, [])
   const shutterStartedAtRef = useRef(0)
   const shutterEndedAtRef = useRef(0)
   const sessionIdRef = useRef(`lab-${Date.now()}`)
@@ -379,6 +401,7 @@ export function useGoProLab() {
       return []
     }
     setBusy(true)
+    setDownloadProgress(null)
     pushLog('info', 'Descargando último clip (rango de sesión)…')
     try {
       if (encoding) {
@@ -411,6 +434,7 @@ export function useGoProLab() {
       return []
     } finally {
       setBusy(false)
+      setDownloadProgress(null)
     }
   }, [encoding, pushLog])
 
@@ -441,6 +465,7 @@ export function useGoProLab() {
       return []
     } finally {
       setBusy(false)
+      setDownloadProgress(null)
     }
   }, [encoding, pushLog])
 
@@ -468,6 +493,7 @@ export function useGoProLab() {
       return []
     }
     setBusy(true)
+    setDownloadProgress(null)
     pushLog('info', `Descargando ${selectedMediaPaths.length} vídeo(s) seleccionados…`)
     try {
       if (encoding) {
@@ -610,6 +636,7 @@ export function useGoProLab() {
     cameraMedia,
     selectedMediaPaths,
     camStatus,
+    downloadProgress,
     isConnected: Boolean(device) && (state === 'ready' || state === 'recording'),
     isNative: Capacitor.isNativePlatform(),
     permStatus,

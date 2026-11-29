@@ -105,6 +105,10 @@ export type OpenGoProPlugin = {
     eventName: 'encodingActive',
     listenerFunc: (event: { active: boolean }) => void,
   ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: { phase: string; current: number; total: number }) => void,
+  ): Promise<PluginListenerHandle>
 }
 
 /** Plugin nativo Android (fase 2). En web Capacitor rechaza las llamadas. */
