@@ -17,6 +17,8 @@ export type LocalRideClip = {
   videoGpsOffsetMs?: number
   /** Rotación de vista (0/90/180/270) guardada por el usuario. */
   rotationDeg?: number
+  /** Usuario propietario del clip (edición solo para él). */
+  ownerId?: string | null
 }
 
 function openDb(): Promise<IDBDatabase> {

@@ -19,6 +19,7 @@ import {
 import { OpenGoPro } from '@/plugins/openGoPro'
 import { VideoGalleryThumb } from '@/components/routes/VideoGalleryThumb'
 import { toast } from '@/lib/toast'
+import { getAuthUserOrNull } from '@/lib/authSession'
 import { cn } from '@/lib/utils'
 
 async function shareLocalClip(clip: LocalRideClip) {
@@ -49,7 +50,10 @@ async function shareLocalClip(clip: LocalRideClip) {
 
 export default function RideGalleryPage() {
   const [clips, setClips] = useState<LocalRideClip[]>([])
+  const [user, setUser] = useState<{ id: string } | null>(null)
   const [loading, setLoading] = useState(true)
+  const canEditClip = (clip: LocalRideClip) =>
+    !clip.ownerId || clip.ownerId === user?.id
   const [sharingId, setSharingId] = useState<string | null>(null)
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [rotations, setRotations] = useState<Record<string, number>>({})
@@ -114,6 +118,7 @@ export default function RideGalleryPage() {
   }
 
   useEffect(() => {
+    void getAuthUserOrNull().then((u) => setUser(u ? { id: u.id } : null))
     let cancelled = false
     void listLocalRideClips()
       .then((rows) => {
@@ -203,41 +208,38 @@ export default function RideGalleryPage() {
                       Intento
                     </Link>
                   ) : null}
-                  <button
-                    type="button"
-                    onClick={() => void rotateClip(c)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
-                  >
-                    <RotateCw size={13} aria-hidden />
-                    Girar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingRotationId === c.id || (rotations[c.id] ?? 0) === 0}
-                    onClick={() => void saveRotatedClip(c)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/15 disabled:opacity-50"
-                  >
-                    <RotateCw size={13} aria-hidden />
-                    {savingRotationId === c.id ? 'Guardando…' : 'Guardar rotado'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingEnhancedId === c.id}
-                    onClick={() => void saveEnhancedClip(c)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/15 disabled:opacity-50"
-                  >
-                    <RotateCw size={13} aria-hidden />
-                    {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingEnhancedId === c.id}
-                    onClick={() => void saveEnhancedClip(c)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/15 disabled:opacity-50"
-                  >
-                    <RotateCw size={13} aria-hidden />
-                    {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
-                  </button>
+                  {canEditClip(c) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void rotateClip(c)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
+                      >
+                        <RotateCw size={13} aria-hidden />
+                        Girar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingRotationId === c.id || (rotations[c.id] ?? 0) === 0}
+                        onClick={() => void saveRotatedClip(c)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/15 disabled:opacity-50"
+                      >
+                        <RotateCw size={13} aria-hidden />
+                        {savingRotationId === c.id ? 'Guardando…' : 'Guardar rotado'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEnhancedId === c.id}
+                        onClick={() => void saveEnhancedClip(c)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/15 disabled:opacity-50"
+                      >
+                        <RotateCw size={13} aria-hidden />
+                        {savingEnhancedId === c.id ? 'Mejorando…' : 'Mejorar vídeo'}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">Solo lectura</span>
+                  )}
                   <button
                     type="button"
                     disabled={sharingId === c.id}

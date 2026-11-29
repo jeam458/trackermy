@@ -6,6 +6,7 @@ import {
   releaseNativeGoProMediaWifi,
 } from './nativeGoProBridge'
 import { saveLocalRideClips, listLocalRideClips, type LocalRideClip } from './localRideVideoStore'
+import { getAuthUserOrNull } from '@/lib/authSession'
 import type { GoProCameraMediaItem } from '@/plugins/openGoPro'
 
 function toLocalClips(
@@ -13,6 +14,7 @@ function toLocalClips(
   attemptId: string | null | undefined,
   files: { path: string; name: string; size: number }[],
   videoGpsOffsetMs?: number,
+  ownerId?: string | null,
 ): LocalRideClip[] {
   const now = Date.now()
   return files.map((f, i) => ({
@@ -26,6 +28,7 @@ function toLocalClips(
     partIndex: i + 1,
     createdAt: now,
     videoGpsOffsetMs,
+    ownerId: ownerId ?? null,
   }))
 }
 
@@ -38,6 +41,8 @@ export async function importRideVideoFromGoPro(options: {
   onProgress?: (phase: 'download' | 'save', current: number, total: number) => void
 }): Promise<LocalRideClip[]> {
   if (!Capacitor.isNativePlatform()) return []
+
+  const authUser = await getAuthUserOrNull()
 
   // Deduplicación: si ya hay clips para esta sesión, no volver a descargar.
   try {
@@ -106,7 +111,7 @@ export async function importRideVideoFromGoPro(options: {
   const finalValidFiles = magicValidFiles.length > 0 ? magicValidFiles : extValidFiles
 
   options.onProgress?.('download', finalValidFiles.length, finalValidFiles.length)
-  const clips = toLocalClips(options.rideSessionId, options.attemptId, finalValidFiles, options.videoGpsOffsetMs)
+  const clips = toLocalClips(options.rideSessionId, options.attemptId, finalValidFiles, options.videoGpsOffsetMs, authUser?.id)
   if (clips.length > 0) {
     options.onProgress?.('save', 0, clips.length)
     await saveLocalRideClips(clips)
@@ -135,7 +140,8 @@ export async function importGoProMediaByPaths(options: {
   } finally {
     await releaseNativeGoProMediaWifi().catch(() => {})
   }
-  const clips = toLocalClips(options.rideSessionId, options.attemptId, files)
+  const authUser = await getAuthUserOrNull()
+  const clips = toLocalClips(options.rideSessionId, options.attemptId, files, undefined, authUser?.id)
   await saveLocalRideClips(clips)
   return clips
 }
