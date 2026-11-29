@@ -60,6 +60,11 @@ dependencies {
     // TLS 1.0 para el primer emparejamiento de GoPro HERO4 Session (gpPair).
     implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
     implementation 'org.bouncycastle:bctls-jdk18on:1.78.1'
+
+    // Edición de vídeo (rotación + filtros básicos).
+    implementation 'androidx.media3:media3-transformer:1.4.1'
+    implementation 'androidx.media3:media3-effect:1.4.1'
+    implementation 'androidx.media3:media3-common:1.4.1'
     
     // Fix duplicate Kotlin classes
     configurations.all {

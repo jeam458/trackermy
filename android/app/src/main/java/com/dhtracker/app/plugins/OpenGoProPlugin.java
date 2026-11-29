@@ -775,6 +775,57 @@ public class OpenGoProPlugin extends Plugin {
 
   /** Copia un clip local (filesDir) a Movies/BLU3 en la galería del teléfono. */
   @PluginMethod
+  public void rotateVideo(PluginCall call) {
+    String inputPath = call.getString("inputPath");
+    Integer degrees = call.getInt("degrees", 0);
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      call.reject("Falta inputPath del vídeo.");
+      return;
+    }
+    io.execute(
+        () -> {
+          try {
+            String out = manager.rotateVideo(inputPath.trim(), degrees != null ? degrees : 0);
+            JSObject ret = new JSObject();
+            ret.put("path", out);
+            call.resolve(ret);
+          } catch (Exception e) {
+            call.reject(e.getMessage());
+          }
+        });
+  }
+
+  @PluginMethod
+  public void editVideo(PluginCall call) {
+    String inputPath = call.getString("inputPath");
+    Integer degrees = call.getInt("degrees", 0);
+    Float brightness = call.getFloat("brightness", 0f);
+    Float contrast = call.getFloat("contrast", 1f);
+    Float saturation = call.getFloat("saturation", 1f);
+    if (inputPath == null || inputPath.trim().isEmpty()) {
+      call.reject("Falta inputPath del vídeo.");
+      return;
+    }
+    io.execute(
+        () -> {
+          try {
+            String out =
+                manager.editVideo(
+                    inputPath.trim(),
+                    degrees != null ? degrees : 0,
+                    brightness != null ? brightness : 0f,
+                    contrast != null ? contrast : 1f,
+                    saturation != null ? saturation : 1f);
+            JSObject ret = new JSObject();
+            ret.put("path", out);
+            call.resolve(ret);
+          } catch (Exception e) {
+            call.reject(e.getMessage());
+          }
+        });
+  }
+
+  @PluginMethod
   public void saveToGallery(PluginCall call) {
     String path = call.getString("path");
     if (path == null || path.trim().isEmpty()) {
