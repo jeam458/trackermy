@@ -17,6 +17,7 @@ import {
   Film,
   Play,
   X,
+  Download,
 } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
@@ -60,7 +61,8 @@ interface AttemptRow {
 interface MediaRow {
   id: string
   attempt_id: string
-  public_url: string
+  /** null en clips GoPro: el vídeo completo queda en el dispositivo del autor. */
+  public_url: string | null
   kind: 'photo' | 'video'
   poster_url?: string | null
   preview_url?: string | null
@@ -88,7 +90,39 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
   const [replayBusy, setReplayBusy] = useState<string | null>(null)
   const [reelBusy, setReelBusy] = useState<string | null>(null)
   const [videoDurationByAttempt, setVideoDurationByAttempt] = useState<Record<string, number>>({})
-  const [mediaViewer, setMediaViewer] = useState<{ url: string; kind: 'video' | 'photo' } | null>(null)
+  const [mediaViewer, setMediaViewer] = useState<{
+    url: string
+    kind: 'video' | 'photo'
+    downloadUrl?: string | null
+    previewOnly?: boolean
+  } | null>(null)
+  const [downloadingMedia, setDownloadingMedia] = useState(false)
+
+  const downloadMediaFile = useCallback(
+    async (url: string, kind: 'photo' | 'video') => {
+      if (!url || downloadingMedia) return
+      setDownloadingMedia(true)
+      try {
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const blob = await res.blob()
+        const objectUrl = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = objectUrl
+        a.download = `blu3-${Date.now()}.${kind === 'video' ? 'mp4' : 'jpg'}`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+        toast.success('Descarga lista', 'Archivo guardado en tu dispositivo.')
+      } catch {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } finally {
+        setDownloadingMedia(false)
+      }
+    },
+    [downloadingMedia]
+  )
 
   const load = useCallback(async () => {
     const supabase = createClient()
@@ -294,7 +328,10 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
           const busy = uploadingFor === a.id
           const hasVideo =
             Boolean(a.video_url) ||
-            gallery.some((m) => m.kind === 'video' || routePreviewIsVideo(m.public_url))
+            gallery.some((m) => {
+              const u = typeof m.public_url === 'string' ? m.public_url.trim() : ''
+              return Boolean(u) && (m.kind === 'video' || routePreviewIsVideo(u))
+            })
           const gpsRaw = a.gps_points
           const hasGpsTrack = Array.isArray(gpsRaw) && gpsRaw.length >= 2
           const meta = a.replay_3d_meta
@@ -310,7 +347,10 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
           const replayDetail = replay3dUserFacingDetail(meta)
           const primaryVideoUrlForReel =
             (typeof a.video_url === 'string' && a.video_url.trim() ? a.video_url.trim() : null) ||
-            gallery.find((m) => m.kind === 'video' || routePreviewIsVideo(m.public_url))?.public_url ||
+            gallery.find((m) => {
+              const u = typeof m.public_url === 'string' ? m.public_url.trim() : ''
+              return Boolean(u) && (m.kind === 'video' || routePreviewIsVideo(u))
+            })?.public_url ||
             null
 
           return (
@@ -420,42 +460,61 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
                         </span>
                       </button>
                     )}
-                    {gallery.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() =>
-                          setMediaViewer({
-                            kind: m.kind === 'video' || routePreviewIsVideo(m.public_url) ? 'video' : 'photo',
-                            url: m.public_url,
-                          })
-                        }
-                        className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80"
-                      >
-                        {m.kind === 'video' || routePreviewIsVideo(m.public_url) ? (
-                          <VideoGalleryThumb
-                            videoUrl={m.public_url}
-                            posterUrl={m.poster_url}
-                            previewUrl={m.preview_url}
-                            showPlayBadge
-                            pointerEventsNone
-                            className="absolute inset-0"
-                            onDurationSec={(d) =>
-                              setVideoDurationByAttempt((prev) => ({
-                                ...prev,
-                                [a.id]: Math.max(prev[a.id] ?? 0, d),
-                              }))
-                            }
-                          />
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={m.public_url} alt="" className="w-full h-full object-cover pointer-events-none" />
-                        )}
-                        <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
-                          {m.kind === 'video' ? <Video size={10} /> : <ImageIcon size={10} />}
-                        </span>
-                      </button>
-                    ))}
+                    {gallery.map((m) => {
+                      const fullUrl =
+                        typeof m.public_url === 'string' && m.public_url.trim() ? m.public_url.trim() : null
+                      const previewUrl =
+                        typeof m.preview_url === 'string' && m.preview_url.trim() ? m.preview_url.trim() : null
+                      const posterUrl =
+                        typeof m.poster_url === 'string' && m.poster_url.trim() ? m.poster_url.trim() : null
+                      const mediaUrl = fullUrl ?? previewUrl ?? posterUrl
+                      if (!mediaUrl) return null
+                      const isVideo = m.kind === 'video' || routePreviewIsVideo(mediaUrl)
+                      const previewOnly = !fullUrl && isVideo
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setMediaViewer({
+                              kind: isVideo ? 'video' : 'photo',
+                              url: mediaUrl,
+                              downloadUrl: fullUrl,
+                              previewOnly,
+                            })
+                          }
+                          className="relative aspect-video rounded-lg overflow-hidden bg-black border border-white/10 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-gdh-brand/80"
+                        >
+                          {isVideo ? (
+                            <VideoGalleryThumb
+                              videoUrl={mediaUrl}
+                              posterUrl={posterUrl}
+                              previewUrl={previewUrl}
+                              showPlayBadge
+                              pointerEventsNone
+                              className="absolute inset-0"
+                              onDurationSec={(d) =>
+                                setVideoDurationByAttempt((prev) => ({
+                                  ...prev,
+                                  [a.id]: Math.max(prev[a.id] ?? 0, d),
+                                }))
+                              }
+                            />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={mediaUrl} alt="" className="w-full h-full object-cover pointer-events-none" />
+                          )}
+                          <span className="absolute top-1 left-1 z-10 text-[9px] px-1.5 py-0.5 rounded bg-black/70 text-white flex items-center gap-1">
+                            {isVideo ? <Video size={10} /> : <ImageIcon size={10} />}
+                          </span>
+                          {previewOnly && (
+                            <span className="absolute bottom-1 right-1 z-10 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-200">
+                              Vista previa
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
               )}
@@ -715,14 +774,27 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
               <p className="truncate text-sm font-medium text-white">
                 {mediaViewer.kind === 'video' ? 'Vídeo de bajada' : 'Foto de bajada'}
               </p>
-              <button
-                type="button"
-                onClick={() => setMediaViewer(null)}
-                className="rounded-lg border border-white/15 bg-white/5 p-2 text-slate-200 hover:bg-white/10"
-                aria-label="Cerrar vídeo"
-              >
-                <X size={16} aria-hidden />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {mediaViewer.downloadUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void downloadMediaFile(mediaViewer.downloadUrl as string, mediaViewer.kind)}
+                    disabled={downloadingMedia}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-white/10 disabled:opacity-50"
+                  >
+                    {downloadingMedia ? <BrandSpinner size={14} /> : <Download size={14} />}
+                    Descargar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMediaViewer(null)}
+                  className="rounded-lg border border-white/15 bg-white/5 p-2 text-slate-200 hover:bg-white/10"
+                  aria-label="Cerrar vídeo"
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </div>
             </div>
             {mediaViewer.kind === 'video' ? (
               // eslint-disable-next-line jsx-a11y/media-has-caption
@@ -737,6 +809,11 @@ export function UserRouteAttemptsSection({ routeId }: { routeId: string }) {
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={mediaViewer.url} alt="" className="max-h-[70vh] w-full rounded-xl object-contain" />
+            )}
+            {mediaViewer.previewOnly && (
+              <p className="mt-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-center text-xs text-slate-300">
+                Vista previa de ~2 s. El vídeo completo está en el dispositivo del autor.
+              </p>
             )}
           </div>
         </div>

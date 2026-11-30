@@ -61,6 +61,7 @@ import { suggestFreeRideNameFromSource } from '@/lib/recordedRouteOutcome'
 import { savePublishedRouteAttempt } from '@/lib/savePublishedRouteAttempt'
 import { processGoProClipsAfterAttempt } from '@/services/gopro/processGoProClipsAfterAttempt'
 import { resolveGpsT0EpochMs } from '@/services/gopro/computeVideoGpsOffsetMs'
+import { OpenGoPro } from '@/plugins/openGoPro'
 import { readPreferredGoProDevice } from '@/services/gopro/goproPreferredDevice'
 import { useSquadSession } from '@/hooks/useSquadSession'
 import { useGpsInactivityPause } from '@/hooks/useGpsInactivityPause'
@@ -342,7 +343,13 @@ export default function RecordRoutePage() {
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [stopGateError, setStopGateError] = useState<string | null>(null)
-  const [goproProgress, setGoproProgress] = useState<{ phase: string; current: number; total: number } | null>(null)
+  const [goproProgress, setGoproProgress] = useState<{
+    phase: string
+    current: number
+    total: number
+    /** bytes = progreso nativo por archivo; files = clips procesados. */
+    unit?: 'bytes' | 'files'
+  } | null>(null)
   const [trackType, setTrackType] = useState<RouteTrackType>('trail')
   const [useOsmRoadSnap, setUseOsmRoadSnap] = useState(false)
   const [useOsmTrailSnap, setUseOsmTrailSnap] = useState(false)
@@ -747,6 +754,35 @@ export default function RecordRoutePage() {
     [squadSession]
   )
 
+  /** Progreso real de descarga (bytes) emitido por el plugin nativo GoPro. */
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    let cancelled = false
+    let handle: { remove: () => Promise<void> } | undefined
+    void OpenGoPro.addListener('downloadProgress', (event) => {
+      if (cancelled) return
+      if (!event || !Number.isFinite(event.current) || !Number.isFinite(event.total)) return
+      if (event.total <= 0) return
+      setGoproProgress({
+        phase: 'download',
+        current: Math.max(0, event.current),
+        total: event.total,
+        unit: 'bytes',
+      })
+    })
+      .then((h) => {
+        handle = h
+        if (cancelled) void h.remove()
+      })
+      .catch(() => {
+        /* plugin no disponible en web */
+      })
+    return () => {
+      cancelled = true
+      void handle?.remove()
+    }
+  }, [])
+
   const tryGoProPostSave = useCallback(
     async (attemptId?: string | null) => {
       if (!user) return []
@@ -768,7 +804,7 @@ export default function RecordRoutePage() {
           userId: user.id,
           videoGpsOffsetMs: offsetMs,
           onProgress: (phase, current, total) => {
-            setGoproProgress({ phase, current, total })
+            setGoproProgress({ phase, current, total, unit: 'files' })
           },
         })
         setTimeout(() => setGoproProgress(null), 2000)
@@ -2803,28 +2839,43 @@ export default function RecordRoutePage() {
         isHost={squadSession.isHost}
       />
 
-      {goproProgress && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[1096] rounded-xl border border-white/10 bg-gdh-card/95 px-4 py-2 shadow-xl backdrop-blur-md">
-          <p className="text-xs text-slate-300">
-            {goproProgress.phase === 'download' && 'Descargando vídeo…'}
-            {goproProgress.phase === 'save' && 'Guardando vídeo…'}
-            {goproProgress.phase === 'upload' && 'Subiendo vídeo…'}
-            {goproProgress.total > 0 && (
-              <span className="ml-2 font-mono tabular-nums text-gdh-brand-highlight">
-                {goproProgress.current}/{goproProgress.total}
-              </span>
-            )}
-          </p>
-          {goproProgress.total > 0 && (
-            <div className="mt-1.5 h-1 w-48 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gdh-brand-highlight transition-all duration-300"
-                style={{ width: `${Math.min(100, (goproProgress.current / goproProgress.total) * 100)}%` }}
-              />
+      {goproProgress &&
+        (() => {
+          const pct =
+            goproProgress.total > 0
+              ? Math.min(100, Math.max(0, Math.round((goproProgress.current / goproProgress.total) * 100)))
+              : null
+          const isBytes = goproProgress.unit === 'bytes'
+          const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1)
+          return (
+            <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[1096] rounded-xl border border-white/10 bg-gdh-card/95 px-4 py-2 shadow-xl backdrop-blur-md">
+              <p className="text-xs text-slate-300">
+                {goproProgress.phase === 'download' && 'Descargando vídeo…'}
+                {goproProgress.phase === 'save' && 'Guardando vídeo…'}
+                {goproProgress.phase === 'upload' && 'Subiendo vídeo…'}
+                {isBytes && goproProgress.total > 0 && (
+                  <span className="ml-2 font-mono tabular-nums text-gdh-brand-highlight">
+                    {mb(goproProgress.current)} / {mb(goproProgress.total)} MB
+                    {pct != null ? ` · ${pct}%` : ''}
+                  </span>
+                )}
+                {!isBytes && goproProgress.total > 0 && (
+                  <span className="ml-2 font-mono tabular-nums text-gdh-brand-highlight">
+                    {goproProgress.current}/{goproProgress.total}
+                  </span>
+                )}
+              </p>
+              {pct != null && (
+                <div className="mt-1.5 h-1 w-48 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gdh-brand-highlight transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          )
+        })()}
 
       <SquadLobbyModal
         open={squadLobbyOpen}

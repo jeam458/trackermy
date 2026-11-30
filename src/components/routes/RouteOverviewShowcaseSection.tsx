@@ -14,7 +14,7 @@ import { animate } from 'animejs'
 import { createClient } from '@/core/infrastructure/supabase/client'
 import { useRouter } from 'next/navigation'
 import { DASHBOARD_BOTTOM_NAV_Z_INDEX } from '@/app/dashboard/components/DashboardBottomNav'
-import { Play, Image as ImageIcon, Maximize2, X, ChevronRight, Trash2, Film } from 'lucide-react'
+import { Play, Image as ImageIcon, Maximize2, X, ChevronRight, Trash2, Film, Download } from 'lucide-react'
 import { BrandSpinner } from '@/components/ui/BrandLogoLoader'
 import { routePreviewIsVideo } from '@/lib/routePreviewMedia'
 import { objectPathFromSupabasePublicUrl } from '@/lib/supabasePublicStoragePath'
@@ -37,11 +37,16 @@ type RankingPreviewRow = {
 type GalleryItem = {
   id: string
   attemptId: string
+  /** URL reproducible: vídeo completo, preview corto o foto. */
   url: string
+  /** URL del vídeo completo; null en clips GoPro que solo comparten preview. */
+  fullUrl?: string | null
   kind: 'photo' | 'video'
   key: string
   posterUrl?: string | null
   previewUrl?: string | null
+  /** Clip GoPro sin vídeo completo en Storage: solo se comparte la vista previa. */
+  previewOnly?: boolean
 }
 
 /** Por encima del nav y del CTA en portal (evita quedar recortado por overflow/transform del layout). */
@@ -111,7 +116,11 @@ export function RouteOverviewShowcaseSection({
     kind: 'photo' | 'video'
     url: string
     attemptId: string | null
+    /** URL del vídeo completo para descargar; null si solo hay preview local del autor. */
+    downloadUrl?: string | null
+    previewOnly?: boolean
   } | null>(null)
+  const [downloadingMedia, setDownloadingMedia] = useState(false)
   /** Intentos de esta ruta que son del usuario actual (puede generar reel en galería). */
   const [myAttemptIdsOnRoute, setMyAttemptIdsOnRoute] = useState<Set<string>>(() => new Set())
   const [reelBusyAttemptId, setReelBusyAttemptId] = useState<string | null>(null)
@@ -200,7 +209,7 @@ export function RouteOverviewShowcaseSection({
         const mediaRows: Array<{
           id: string
           attempt_id: string
-          public_url: string
+          public_url: string | null
           kind: string
           poster_url?: string | null
           preview_url?: string | null
@@ -220,7 +229,7 @@ export function RouteOverviewShowcaseSection({
               ...(medChunk as Array<{
                 id: string
                 attempt_id: string
-                public_url: string
+                public_url: string | null
                 kind: string
                 poster_url?: string | null
                 preview_url?: string | null
@@ -231,17 +240,26 @@ export function RouteOverviewShowcaseSection({
         const seen = new Set<string>()
         const gallery: GalleryItem[] = []
         for (const m of mediaRows) {
-          const url = String(m.public_url)
-          if (seen.has(url)) continue
-          seen.add(url)
+          const fullUrl = typeof m.public_url === 'string' && m.public_url.trim() ? m.public_url.trim() : null
+          const previewUrl = typeof m.preview_url === 'string' && m.preview_url.trim() ? m.preview_url.trim() : null
+          const posterUrl = typeof m.poster_url === 'string' && m.poster_url.trim() ? m.poster_url.trim() : null
+          // Los clips GoPro suben solo portada + preview (~2 s); su vídeo completo
+          // sigue en el dispositivo del autor. Mostramos el preview en vez de "null".
+          const displayUrl = fullUrl ?? previewUrl ?? posterUrl
+          if (!displayUrl) continue
+          const dedupeKey = fullUrl ?? previewUrl ?? posterUrl ?? String(m.id)
+          if (seen.has(dedupeKey)) continue
+          seen.add(dedupeKey)
           gallery.push({
             id: String(m.id),
             attemptId: String(m.attempt_id),
-            url,
+            url: displayUrl,
+            fullUrl,
             kind: m.kind === 'video' ? 'video' : 'photo',
             key: `media:${m.id}`,
-            posterUrl: m.poster_url ?? null,
-            previewUrl: m.preview_url ?? null,
+            posterUrl,
+            previewUrl,
+            previewOnly: !fullUrl && m.kind === 'video',
           })
         }
 
@@ -316,9 +334,42 @@ export function RouteOverviewShowcaseSection({
     return () => window.removeEventListener('keydown', onKey)
   }, [collageMaximizeOpen, mediaViewer, galleryDeleteConfirm])
 
+  const downloadMediaFile = useCallback(
+    async (url: string, kind: 'photo' | 'video') => {
+      if (!url || downloadingMedia) return
+      setDownloadingMedia(true)
+      try {
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const blob = await res.blob()
+        const objectUrl = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = objectUrl
+        a.download = `blu3-${Date.now()}.${kind === 'video' ? 'mp4' : 'jpg'}`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+        toast.success('Descarga lista', 'Archivo guardado en tu dispositivo.')
+      } catch {
+        // WebView/Fuera de CORS: abrir el archivo para que el navegador lo gestione.
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } finally {
+        setDownloadingMedia(false)
+      }
+    },
+    [downloadingMedia]
+  )
+
   const openMediaFromCollage = useCallback((item: GalleryItem) => {
     const isVid = item.kind === 'video' || routePreviewIsVideo(item.url)
-    setMediaViewer({ kind: isVid ? 'video' : 'photo', url: item.url, attemptId: item.attemptId })
+    setMediaViewer({
+      kind: isVid ? 'video' : 'photo',
+      url: item.url,
+      attemptId: item.attemptId,
+      downloadUrl: item.fullUrl ?? null,
+      previewOnly: Boolean(item.previewOnly),
+    })
   }, [])
 
   const generateReelForAttempt = useCallback(
@@ -544,6 +595,11 @@ export function RouteOverviewShowcaseSection({
                           Reel
                         </button>
                       )}
+                      {item.previewOnly && (
+                        <span className="absolute bottom-1.5 right-1.5 z-20 rounded-md border border-white/20 bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-200">
+                          Vista previa
+                        </span>
+                      )}
                     </div>
                   )
                 })}
@@ -654,6 +710,11 @@ export function RouteOverviewShowcaseSection({
                           Reel
                         </button>
                       )}
+                      {item.previewOnly && (
+                        <span className="absolute bottom-1.5 right-1.5 z-20 rounded-md border border-white/20 bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-200">
+                          Vista previa
+                        </span>
+                      )}
                     </div>
                   )
                 })}
@@ -692,6 +753,18 @@ export function RouteOverviewShowcaseSection({
                                 alt=""
                                 className="w-full max-h-[min(50vh,400px)] object-contain bg-black"
                               />
+                            </button>
+                          )}
+                          {item.fullUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void downloadMediaFile(item.fullUrl as string, item.kind)}
+                              disabled={downloadingMedia}
+                              className="absolute right-12 top-2 z-20 flex h-9 items-center gap-1.5 rounded-lg border border-white/25 bg-black/75 px-2.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-40"
+                              aria-label="Descargar archivo"
+                            >
+                              {downloadingMedia ? <BrandSpinner size={14} /> : <Download size={14} />}
+                              <span className="hidden sm:inline">Descargar</span>
                             </button>
                           )}
                           {canManageGallery && (
@@ -760,14 +833,28 @@ export function RouteOverviewShowcaseSection({
                 </button>
               )
             })()}
-          <button
-            type="button"
-            onClick={() => setMediaViewer(null)}
-            className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 flex h-11 w-11 items-center justify-center rounded-xl border border-white/25 bg-black/70 text-white shadow-lg backdrop-blur-sm hover:bg-white/15 sm:right-4"
-            aria-label="Cerrar"
-          >
-            <X size={22} />
-          </button>
+          <div className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 flex items-center gap-2 sm:right-4">
+            {mediaViewer.downloadUrl && (
+              <button
+                type="button"
+                onClick={() => void downloadMediaFile(mediaViewer.downloadUrl as string, mediaViewer.kind)}
+                disabled={downloadingMedia}
+                className="flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-black/70 px-3 text-sm font-semibold text-white shadow-lg backdrop-blur-sm hover:bg-white/15 disabled:opacity-50"
+                aria-label="Descargar archivo"
+              >
+                {downloadingMedia ? <BrandSpinner size={18} /> : <Download size={18} />}
+                <span className="hidden sm:inline">Descargar</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMediaViewer(null)}
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/25 bg-black/70 text-white shadow-lg backdrop-blur-sm hover:bg-white/15"
+              aria-label="Cerrar"
+            >
+              <X size={22} />
+            </button>
+          </div>
           <div className="flex min-h-0 flex-1 items-center justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(3.5rem,env(safe-area-inset-top))]">
             {mediaViewer.kind === 'video' ? (
               <video
@@ -797,6 +884,11 @@ export function RouteOverviewShowcaseSection({
               />
             )}
           </div>
+          {mediaViewer.previewOnly && (
+            <p className="pointer-events-none absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-10 max-w-[min(92vw,34rem)] -translate-x-1/2 rounded-lg border border-white/15 bg-black/80 px-3 py-2 text-center text-xs text-slate-200 shadow-lg backdrop-blur-sm">
+              Vista previa de ~2 s. El vídeo completo está en el dispositivo del autor.
+            </p>
+          )}
         </div>
             )}
           </>,
