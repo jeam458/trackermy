@@ -1,8 +1,12 @@
 package com.dhtracker.app.plugins;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -81,6 +85,119 @@ public class PattRidePlugin extends Plugin {
       Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
       fallback.setData(Uri.parse("package:" + getContext().getPackageName()));
       getActivity().startActivity(fallback);
+    }
+    call.resolve();
+  }
+
+  /** Estado real de ubicación: permisos, servicios del sistema y proveedores. */
+  @PluginMethod
+  public void getLocationStatus(PluginCall call) {
+    boolean fine =
+        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+    boolean coarse =
+        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+    boolean background =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            || ContextCompat.checkSelfPermission(
+                    getContext(), Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+
+    LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+    boolean servicesEnabled = false;
+    boolean gpsProviderEnabled = false;
+    boolean networkProviderEnabled = false;
+    if (lm != null) {
+      try {
+        servicesEnabled =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? lm.isLocationEnabled()
+                : lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        gpsProviderEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        networkProviderEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+      } catch (Exception ignored) {
+        /* algunos fabricantes lanzan aquí */
+      }
+    }
+
+    JSObject ret = new JSObject();
+    ret.put("fine", fine);
+    ret.put("coarse", coarse);
+    ret.put("background", background);
+    ret.put("servicesEnabled", servicesEnabled);
+    ret.put("gpsProviderEnabled", gpsProviderEnabled);
+    ret.put("networkProviderEnabled", networkProviderEnabled);
+    call.resolve(ret);
+  }
+
+  /**
+   * Última posición conocida del sistema. Es el plan B cuando el primer fix tarda:
+   * sirve para centrar el mapa y arrancar la grabación sin bloquear al ciclista.
+   */
+  @SuppressLint("MissingPermission")
+  @PluginMethod
+  public void getLastKnownLocation(PluginCall call) {
+    boolean fine =
+        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+    boolean coarse =
+        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+    JSObject ret = new JSObject();
+    ret.put("found", false);
+    if (!fine && !coarse) {
+      call.resolve(ret);
+      return;
+    }
+
+    LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+    if (lm == null) {
+      call.resolve(ret);
+      return;
+    }
+
+    Location best = null;
+    try {
+      for (String provider : lm.getProviders(true)) {
+        Location candidate = lm.getLastKnownLocation(provider);
+        if (candidate == null) continue;
+        if (best == null || candidate.getTime() > best.getTime()) best = candidate;
+      }
+    } catch (SecurityException ignored) {
+      /* permiso revocado entre la comprobación y la lectura */
+    }
+
+    if (best == null) {
+      call.resolve(ret);
+      return;
+    }
+
+    ret.put("found", true);
+    ret.put("latitude", best.getLatitude());
+    ret.put("longitude", best.getLongitude());
+    ret.put("accuracy", best.hasAccuracy() ? best.getAccuracy() : null);
+    ret.put("timestamp", best.getTime());
+    ret.put("provider", best.getProvider());
+    call.resolve(ret);
+  }
+
+  /** Abre los ajustes de ubicación del sistema, no los de la app. */
+  @PluginMethod
+  public void openLocationSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+    } catch (Exception ignored) {
+      try {
+        Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(fallback);
+      } catch (Exception ignored2) {
+        /* sin ajustes disponibles */
+      }
     }
     call.resolve();
   }

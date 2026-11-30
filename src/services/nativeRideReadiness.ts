@@ -7,11 +7,12 @@ import {
 } from '@/services/recordingLocationPreflight'
 
 export type NativeRideReadinessResult =
-  | { ok: true; batteryWarning?: string }
+  | { ok: true; batteryWarning?: string; locationWarning?: string }
   | {
       ok: false
       message: string
       openSettings?: boolean
+      openLocationSettings?: boolean
       openBatterySettings?: boolean
       needsBatteryExemption?: boolean
     }
@@ -27,11 +28,14 @@ export async function ensureNativeRideReadiness(): Promise<NativeRideReadinessRe
       ok: false,
       message: loc.message,
       openSettings: loc.openSettings,
+      openLocationSettings: loc.openLocationSettings,
     }
   }
 
+  const locationWarning = loc.message
+
   if (!Capacitor.isNativePlatform()) {
-    return { ok: true }
+    return { ok: true, locationWarning }
   }
 
   try {
@@ -45,6 +49,7 @@ export async function ensureNativeRideReadiness(): Promise<NativeRideReadinessRe
     if (!ignoring) {
       return {
         ok: true,
+        locationWarning,
         batteryWarning:
           'Para que el GPS y la GoPro no se corten con la pantalla apagada, excluye BLU3 de la optimización de batería.',
       }
@@ -53,7 +58,7 @@ export async function ensureNativeRideReadiness(): Promise<NativeRideReadinessRe
     /* plugin ausente */
   }
 
-  return { ok: true }
+  return { ok: true, locationWarning }
 }
 
 export async function openRideBatterySettings(): Promise<void> {

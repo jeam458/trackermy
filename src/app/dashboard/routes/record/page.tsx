@@ -23,6 +23,8 @@ import {
   getQuickPosition,
   haversineMeters,
   openAppLocationSettings,
+  openSystemLocationSettings,
+  type LocationPreflightResult,
 } from '@/services/recordingLocationPreflight'
 import {
   ensureNativeRideReadiness,
@@ -206,6 +208,20 @@ function exportedToGpsPoints(exported: MapPoint[]): GPSPoint[] {
     prevMs = ms
   }
   return out
+}
+
+/**
+ * El GPS puede estar activo pero aún sin fix. Eso NO debe abrir ajustes ni
+ * bloquear la bajada: solo los permisos denegados o el GPS apagado lo hacen.
+ */
+function notifyLocationPreflight(loc: LocationPreflightResult): void {
+  if (loc.ok) {
+    if (loc.message) toast.info('GPS', loc.message, { duration: 8500 })
+    return
+  }
+  toast.warning('Activa tu GPS', loc.message, { duration: 8500 })
+  if (loc.openLocationSettings) void openSystemLocationSettings()
+  else if (loc.openSettings) void openAppLocationSettings()
 }
 
 type RecordPresetFromUrlProps = {
@@ -931,11 +947,8 @@ export default function RecordRoutePage() {
       // el listado exige ubicación antes de elegir (comportamiento anterior).
       if (source === 'list') {
         const loc = await ensureLocationForRecording()
-        if (!loc.ok) {
-          toast.warning('Activa tu GPS', loc.message, { duration: 6500 })
-          if (loc.openSettings) void openAppLocationSettings()
-          return false
-        }
+        notifyLocationPreflight(loc)
+        if (!loc.ok) return false
       }
 
       setSelectedRouteId(r.id)
@@ -957,10 +970,7 @@ export default function RecordRoutePage() {
 
       if (source === 'url') {
         const loc = await ensureLocationForRecording()
-        if (!loc.ok) {
-          toast.warning('Activa tu GPS', loc.message, { duration: 6500 })
-          if (loc.openSettings) void openAppLocationSettings()
-        }
+        notifyLocationPreflight(loc)
       }
 
       try {
@@ -1280,11 +1290,8 @@ export default function RecordRoutePage() {
   /** Tramo libre: limpia selección, muestra icono rider y avisa cómo iniciar grabación. */
   const handleNuevaRutaLibre = useCallback(async () => {
     const loc = await ensureLocationForRecording()
-    if (!loc.ok) {
-      toast.warning('Activa tu GPS', loc.message, { duration: 6500 })
-      if (loc.openSettings) void openAppLocationSettings()
-      return
-    }
+    notifyLocationPreflight(loc)
+    if (!loc.ok) return
 
     clearRecordingRouteSelection({ force: true })
     setRouteSetupOpen(false)
@@ -1844,13 +1851,17 @@ export default function RecordRoutePage() {
       const ready = await ensureNativeRideReadiness()
       if (!ready.ok) {
         toast.warning('Preparación de bajada', ready.message, { duration: 9000 })
-        if (ready.openSettings) void openAppLocationSettings()
+        if (ready.openLocationSettings) void openSystemLocationSettings()
+        else if (ready.openSettings) void openAppLocationSettings()
         if (ready.needsBatteryExemption) {
           void requestRideBatteryExemption()
         } else if (ready.openBatterySettings) {
           void openRideBatterySettings()
         }
         return
+      }
+      if (ready.locationWarning) {
+        toast.info('GPS', ready.locationWarning, { duration: 8500 })
       }
       if (ready.batteryWarning) {
         toast.warning('Batería', ready.batteryWarning, { duration: 7000 })
