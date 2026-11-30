@@ -330,11 +330,34 @@ async function nativePreflight(): Promise<LocationPreflightResult> {
     }
   }
 
+  // Servicios activos pero GPS de alta precisión apagado: se puede seguir con
+  // ubicación por red, aunque el trazado será menos preciso. Avisamos sin bloquear.
+  let providerWarning: string | undefined
+  if (status && status.servicesEnabled && !status.gpsProviderEnabled) {
+    if (!status.networkProviderEnabled) {
+      return {
+        ok: false,
+        message:
+          'El GPS del dispositivo está apagado. Actívalo en Ajustes > Ubicación para registrar un trazado preciso.',
+        openLocationSettings: true,
+      }
+    }
+    providerWarning =
+      'GPS de alta precisión apagado; usando ubicación aproximada por red. Activa el GPS para un trazado exacto.'
+  }
+
   const hasPermission = !status || status.fine || status.coarse
 
   if (!hasPermission) {
     const asked = await waitForWatcherFix(PERMISSION_WAIT_MS, true)
-    if (asked.fix) return { ok: true, lastKnown: asked.fix }
+    if (asked.fix) {
+      return {
+        ok: true,
+        degraded: Boolean(providerWarning),
+        message: providerWarning,
+        lastKnown: asked.fix,
+      }
+    }
     if (asked.locationDisabled) {
       return {
         ok: false,
@@ -367,15 +390,21 @@ async function nativePreflight(): Promise<LocationPreflightResult> {
   const lastKnown = await getNativeLastKnown()
   if (isFresh(lastKnown, 15_000)) {
     rememberFix(lastKnown!)
-    return { ok: true, lastKnown }
+    return {
+      ok: true,
+      degraded: Boolean(providerWarning),
+      message: providerWarning,
+      lastKnown,
+    }
   }
   if (isFresh(lastKnown, LAST_KNOWN_MAX_AGE_MS)) {
     rememberFix(lastKnown!)
     return {
       ok: true,
       degraded: true,
-      message:
-        'GPS activo, usando la última posición conocida mientras llega señal. La grabación iniciará igual.',
+      message: providerWarning
+        ? `${providerWarning} Usando la última posición conocida mientras llega señal.`
+        : 'GPS activo, usando la última posición conocida mientras llega señal. La grabación iniciará igual.',
       lastKnown,
     }
   }
@@ -392,7 +421,12 @@ async function nativePreflight(): Promise<LocationPreflightResult> {
   const freshFix = webResult.fix ?? watcherResult.fix
   if (freshFix) {
     rememberFix(freshFix)
-    return { ok: true, lastKnown: freshFix }
+    return {
+      ok: true,
+      degraded: Boolean(providerWarning),
+      message: providerWarning,
+      lastKnown: freshFix,
+    }
   }
 
   if (watcherResult.locationDisabled) {
@@ -418,8 +452,9 @@ async function nativePreflight(): Promise<LocationPreflightResult> {
     return {
       ok: true,
       degraded: true,
-      message:
-        'GPS activo, usando la última posición conocida mientras llega señal. La grabación iniciará igual.',
+      message: providerWarning
+        ? `${providerWarning} Usando la última posición conocida mientras llega señal.`
+        : 'GPS activo, usando la última posición conocida mientras llega señal. La grabación iniciará igual.',
       lastKnown: cached,
     }
   }
@@ -428,8 +463,9 @@ async function nativePreflight(): Promise<LocationPreflightResult> {
   return {
     ok: true,
     degraded: true,
-    message:
-      'GPS activo pero todavía sin señal. La grabación iniciará igual y seguirá buscando; mantén el teléfono al aire libre.',
+    message: providerWarning
+      ? `${providerWarning} La grabación iniciará igual y seguirá buscando señal.`
+      : 'GPS activo pero todavía sin señal. La grabación iniciará igual y seguirá buscando; mantén el teléfono al aire libre.',
     lastKnown: null,
   }
 }
