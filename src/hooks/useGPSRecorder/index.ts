@@ -981,6 +981,8 @@ export function useGPSRecorder(
     }
   }, [isRecording, isPaused, awaitingStartGate, addInferredPathPoint])
 
+  const firstFixRef = useRef(true)
+
   const handlePosition = useCallback(
     (position: GeolocationPosition) => {
       const s = position.coords.speed
@@ -992,6 +994,22 @@ export function useGPSRecorder(
         new Date(position.timestamp),
         s != null && !Number.isNaN(s) ? s : null
       )
+      // Después del primer fix, reiniciar el watcher con maximumAge 1000 para economía.
+      if (firstFixRef.current) {
+        firstFixRef.current = false
+        if (watchIdRef.current !== null) {
+          navigator.geolocation.clearWatch(watchIdRef.current)
+        }
+        watchIdRef.current = navigator.geolocation.watchPosition(
+          handlePosition,
+          handleError,
+          {
+            enableHighAccuracy: true,
+            maximumAge: 1000,
+            timeout: 10000,
+          }
+        )
+      }
     },
     [ingestPosition]
   )
@@ -1110,12 +1128,15 @@ export function useGPSRecorder(
         }
       })()
     } else {
+      // Solicitar la primera posición con maximumAge: 0 para garantizar que sea la ubicación real,
+      // no un caché antiguo. El propio handlePosition reiniciará el watcher con maximumAge 1000
+      // después de procesar el primer fix entrante.
       watchIdRef.current = navigator.geolocation.watchPosition(
         handlePosition,
         handleError,
         {
           enableHighAccuracy: true,
-          maximumAge: 1000,
+          maximumAge: 0,
           timeout: 10000,
         }
       )
