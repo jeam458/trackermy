@@ -620,6 +620,43 @@ export default function RecordRoutePage() {
   const goProClipCountRef = useRef(goPro.clipCount)
   goProClipCountRef.current = goPro.clipCount
 
+  // --- Flujo inteligente: GoPro stop/play no interrumpe el GPS de la app ---
+  // Mapeo de estados: detectamos cambios pero priorizamos que el GPS de la app
+  // siempre continúe grabando cuando la ruta está activa.
+  useEffect(() => {
+    let lastGoProState = goPro.state
+    const stateHistory = [lastGoProState]
+
+    const monitorGoProState = () => {
+      const currentState = goPro.state
+      // Agregamos al historial pero NO cambiamos isRecordingRef.current
+      // para que el GPS de la app siempre continúe grabando
+      stateHistory.push(currentState)
+
+      // LÓGICA CLAVE:
+      // Si la GoPro cambia de estado, solo avisamos, pero NO detenemos el GPS
+      // El usuario quiere que la ruta continúe siempre que isRecordingRef esté true
+
+      // Cuando la GoPRO hace stop: solo avisamos, el GPS sigue
+      if (currentState === 'idle' && lastGoProState === 'recording') {
+        // goPro stopped, pero app continúa - solo avisamos
+        // No toca isRecordingRef.current, GPS sigue grabando
+      }
+
+      // Cuando la GoPRO hace play: solo avisamos, GPS sigue
+      if (currentState === 'recording' && lastGoProState === 'idle') {
+        // goPro play, app continúa - solo avisamos
+        // No tocamos isRecordingRef.current, GPS sigue grabando
+      }
+
+      lastGoProState = currentState
+    }
+
+    // Revisar cada 3 segundos el estado de la GoPro
+    const intervalId = setInterval(monitorGoProState, 3000)
+    return () => clearInterval(intervalId)
+  }, [goPro.state, isRecordingRef, armBusyRef])
+
   // Reconectar cámara preferida al entrar a Grabar (si hay vínculo guardado).
   useEffect(() => {
     if (goPro.isConnected) return

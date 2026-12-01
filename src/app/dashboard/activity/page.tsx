@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/core/infrastructure/supabase/client'
-import { Star, ChevronRight, MessageCircle, Heart, Sparkles, Route, Trophy, Menu } from 'lucide-react'
+import { Star, ChevronRight, MessageCircle, Heart, Sparkles, Route, Trophy, Menu, Film } from 'lucide-react'
 import { BrandLogoLoader } from '@/components/ui/BrandLogoLoader'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { AnimeIconButton } from '@/components/ui/AnimeIconButton'
@@ -588,6 +588,17 @@ export default function ActivityPage() {
                 <p className="text-sm text-slate-400">{item.time}</p>
               </div>
               <ChevronRight className="text-slate-500 shrink-0" size={18} />
+              {(item as any).gps_points?.length > 0 && (
+                <a
+                  href={`/dashboard/routes/attempt-replay?attemptId=${item.id}&routeId=${(item as any).route_id}`}
+                  className="text-xs text-gdh-brand-highlight ml-3 underline underline-offset-2 hover:text-gdh-brand-highlight/80"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Ver recorrido 3D"
+                >
+                  <Film size={14} className="mr-1" /> 3D
+                </a>
+              )}
             </div>
           ))}
           {derived.activityItems.length === 0 && (
