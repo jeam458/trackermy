@@ -2055,7 +2055,7 @@ export default function RecordRoutePage() {
             )
             await runGoProAfterSave(null)
             resetAfterPersist()
-            router.push('/dashboard/activity')
+            router.push('/dashboard/gallery/rides')
             return
           }
 
@@ -2082,9 +2082,15 @@ export default function RecordRoutePage() {
               )
             }
             resetAfterPersist()
-            router.push(
-              `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
-            )
+            // Si la GoPro ya terminó de grabar, navegamos a la galería para ver los clips descargados.
+            // Si aún estaba encoding, quedamos en el intento stats y la descarga quedará pendiente.
+            if (!goPro.encoding) {
+              router.push('/dashboard/gallery/rides')
+            } else {
+              router.push(
+                `/dashboard/routes/attempt-stats?attemptId=${encodeURIComponent(attemptId)}&routeId=${encodeURIComponent(routeId)}&from=record`
+              )
+            }
             return
           }
 
