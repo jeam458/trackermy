@@ -26,6 +26,7 @@ import {
   type TrendPoint,
 } from '@/lib/activity/activityWeekDerived'
 import { interpolate } from '@/messages/interpolate'
+import { quickNarration } from '@/lib/quickNarration'
 import { useLocale } from '@/lib/i18n/LocaleProvider'
 import type { AppMessages } from '@/messages/types'
 
@@ -211,6 +212,7 @@ export default function ActivityPage() {
   const [rankLoading, setRankLoading] = useState(false)
   const [communityLoading, setCommunityLoading] = useState(false)
   const [calendarEntries, setCalendarEntries] = useState<ActivityCalendarEntry[]>([])
+  const [quickNarrations, setQuickNarrations] = useState<Map<string, string>>(new Map())
   const supabase = useMemo(() => createClient(), [])
 
   useDashboardPageContentReady(!loading)
@@ -267,6 +269,23 @@ export default function ActivityPage() {
         )
         setRouteNameMap(names)
         setAllAttempts(attempts)
+        // Compute quick narration for each attempt (distancia, tiempo, velocidad máx, ascenso, saltos).
+        const quickNarrations = new Map<string, string>()
+        attempts.forEach((a) => {
+          const maxSpeedKmh = a.max_speed != null ? a.max_speed * 3.6 : undefined
+          quickNarrations.set(a.id, quickNarration(
+            {
+              id: a.id,
+              total_time: a.total_time,
+              distance: a.distance,
+              max_speed: a.max_speed,
+              avg_speed: a.avg_speed,
+              overall_score: a.overall_score,
+            },
+            maxSpeedKmh
+          ))
+        })
+        setQuickNarrations(quickNarrations)
         setCalendarEntries(
           attempts.map((a) => ({
             id: a.id,
