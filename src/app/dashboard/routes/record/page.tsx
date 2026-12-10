@@ -2340,8 +2340,30 @@ export default function RecordRoutePage() {
         return
       }
 
+      // Leer puntos primero de la journal (IndexedDB + buffer) para no perder datos
       const storedPoints = await liveRideJournal.readMapPoints()
-      const exportedPoints = storedPoints.length >= 2 ? storedPoints : exportPoints()
+
+      // Si la journal tiene puntos, úsalos (tienen mejor calidad que el estado en memoria)
+      const hasEnoughStoredPoints = storedPoints.length >= 2
+
+      // Si no hay suficientes de la journal, caer de vuelta al estado en memoria (exportPoints)
+      // pero asegurando un mínimo de puntos para no perder la ruta completamente
+      const exportedPoints = hasEnoughStoredPoints
+        ? storedPoints
+        : (() => {
+            const memPoints = exportPoints()
+            // Si el estado en memoria también tiene pocos puntos, combinarlos con lo que haya en buffer
+            if (memPoints.length < 2) {
+              // Intentar obtener puntos directamente del buffer de la journal
+              const bufferPoints = liveRideJournal['buffer'] || []
+              const combined = [...bufferPoints, ...memPoints].filter(
+                (p, idx, self) =>
+                  idx === self.findIndex((t) => t.latitude === p.latitude && t.longitude === p.longitude)
+              )
+              return combined.length >= 2 ? combined : memPoints
+            }
+            return memPoints
+          })()
 
       if (exportedPoints.length < 2) {
         setSaveError('Se requieren al menos 2 puntos')

@@ -132,7 +132,7 @@ function ToastItem({
   return (
     <div
       role="status"
-      className={`${bg} ${border} w-full animate-in fade-in slide-in-from-top-2 border rounded-lg p-4 shadow-lg backdrop-blur-sm duration-300`}
+      className={`${bg} ${border} max-w-md animate-in fade-in slide-in-from-top-2 border rounded-lg p-4 shadow-lg backdrop-blur-sm duration-300`}
     >
       <div className="flex items-start gap-3">
         <Icon className={`${color} mt-0.5 shrink-0`} size={20} aria-hidden />

@@ -25,7 +25,17 @@ export function useGpsInactivityPause(options: {
   /** Callback para pausar. */
   onPause: () => void
   /** Callback para reanudar. */
-  onResume: () => void
+  onResume: () => {
+    // Verificar que haya velocidad real antes de reanudar (umbral: 0.5 m/s ≈ 1.8 km/h)
+    // Esto evita reanuados falsos por pequeños movimientos o balanceo de la bicicleta
+    const hasRealSpeed = currentSpeed != null && currentSpeed > motionSpeedMps
+    if (hasRealSpeed) {
+      inactivityAutoPausedRef.current = false
+      resumeRecording()
+      if (squadSession.isInSquad && squadSession.isHost) {
+        void squadSession.resumeSession()
+      }
+    }
   /** Si está en squad (para no auto-pausar si el líder pausó manualmente). */
   isInSquad: boolean
   /** Si el rider fue auto-pausado (para distinguir de pausa manual). */

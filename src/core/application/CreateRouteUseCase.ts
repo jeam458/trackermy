@@ -119,6 +119,11 @@ export class GPSTrackProcessingService {
 
     const filtered: ProcessedTrackPoint[] = [points[0]]
 
+    // Umbral de distancia máxima entre puntos consecutivos registrados.
+    // Si el salto es mayor, probablemente se perdieron puntos intermedios
+    // y debemos conservar el punto actual para no "gap" en el trazado.
+    const MAX_ACCEPTABLE_JUMP_M = 200 // 200m - cualquier salto mayor revisa pérdida de datos
+
     for (let i = 1; i < points.length; i++) {
       const prev = points[i - 1]
       const curr = points[i]
@@ -137,15 +142,48 @@ export class GPSTrackProcessingService {
           const speedMps = distanceM / timeDiffS
           const speedKmh = speedMps * 3.6
 
+          // Rechazar si la velocidad excede el límite máximo (200 km/h)
           if (speedKmh <= this.config.maxSpeedKmh) {
-            filtered.push(curr)
+            // Incluso si la velocidad es aceptable, verificar salto de distancia
+            if (distanceM <= MAX_ACCEPTABLE_JUMP_M) {
+              filtered.push(curr) // Salto normal, conservar
+            } else {
+              // Salto de distancia grande pero velocidad aceptable: revisar si es ruta larga
+              // y conservar igualmente para no crear gaps en el trazado
+              filtered.push(curr)
+            }
+          }
+          // Si la velocidad es imposible (> 500 km/h), rechazar punto definitivamen
+          else if (speedKmh > 500) {
+            console.log(`Punto rechazado: velocidad imposible ${speedKmh.toFixed(1)} km/h entre ${prev.orderIndex} y ${curr.orderIndex}`)
+            // No advanced: no agregamos el punto curr (se perdió)
+          }
+          // Velocidad alta pero dentro de límites (e-bikes, etc.)
+          else {
+            // Velocidad alta pero aceptada: verificar salto de distancia
+            if (distanceM <= MAX_ACCEPTABLE_JUMP_M) {
+              filtered.push(curr)
+            } else {
+              // Salto grande con velocidad alta: conservar igualmente para evitar gaps
+              filtered.push(curr)
+            }
           }
         } else {
+          // Tiempo inválido, conservar punto
           filtered.push(curr)
         }
       } else {
-        // Sin timestamp, asumir que es válido
-        filtered.push(curr)
+        // Sin timestamp: aplicar control de salto de distancia
+        // Si el salto es muy grande (> 200m), conservar el punto para evitar gaps
+        // pero loguear para revisión
+        if (distanceM <= MAX_ACCEPTABLE_JUMP_M) {
+          filtered.push(curr) // Salto normal
+        } else {
+          // Salto GPS grande: conservar igualmente para preservar el trazado global
+          // y loguear para análisis posterior de posible pérdida de datos
+          console.log(`Punto conservado a pesar de salto GPS grande ${distanceM.toFixed(0)} m sin timestamp entre ${prev.orderIndex} y ${curr.orderIndex}`)
+          filtered.push(curr)
+        }
       }
     }
 
@@ -262,10 +300,45 @@ export class GPSTrackProcessingService {
   private simplifyDouglasPeucker(points: ProcessedTrackPoint[]): ProcessedTrackPoint[] {
     if (points.length < 3) return points
 
-    const epsilon = this.config.douglasPeuckerTolerance / 111000 // convertir metros a grados aprox
+    // Calcular distancia total de la ruta para tolerancia adaptativa
+    const totalDistanceM = this.calculateDistance(points)
+    const epsilonM = this.getAdaptiveTolerance(totalDistanceM)
 
+    const epsilon = epsilonM / 111000 // convertir a grados
+
+    // Aplicar simplificación Douglas-Peucker
     const simplified = this.douglasPeuckerRecursive(points, 0, points.length - 1, epsilon)
+
+    // Fix: Asegurar mínimo de puntos después del simplificación
+    // Si se colapsó demasiado (ej. retorno a línea recta), reducir tolerancia
+    const minPoints = 8 // Mínimo de puntos para representar una ruta viable
+    if (simplified.length < minPoints && points.length >= minPoints) {
+      // Intentar con tolerancia la mitad
+      const epsilon2 = epsilon / 2
+      const simplified2 = this.douglasPeuckerRecursive(points, 0, points.length - 1, epsilon2)
+      if (simplified2.length >= minPoints) {
+        return simplified2
+      }
+      // Si aún así es muy pocos, conservar puntos cada N-ésimo para preservar el trazado
+      const step = Math.max(1, Math.floor(points.length / minPoints))
+      const retained: ProcessedTrackPoint[] = []
+      for (let i = 0; i < points.length; i += step) {
+        retained.push(points[i])
+      }
+      // Siempre incluir el último punto para cerrar el trazado
+      retained.push(points[points.length - 1])
+      return retained
+    }
+
     return simplified
+  }
+
+  /** Tolerancia adaptativa basada en la longitud total de la ruta */
+  private getAdaptiveTolerance(totalDistanceM: number): number {
+    if (totalDistanceM <= 500) return 3 // Rutas cortas: tolerancia estricta (5m)
+    if (totalDistanceM <= 2000) return 5 // Rutas medianas: tolerancia estándar (5m)
+    if (totalDistanceM <= 10000) return 8 // Rutas largas: más permisiva (8m)
+    return 10 // Rutas muy largas: tolerancia alta (10m)
   }
 
   private douglasPeuckerRecursive(

@@ -68,7 +68,7 @@ export interface GPSFilterConfig {
 export const DEFAULT_GPS_FILTER_CONFIG: GPSFilterConfig = {
   minDistanceBetweenPoints: 2, // metros mínimos entre puntos (coherente con grabación en vivo)
   maxAccuracyThreshold: 25, // descartar solo lecturas muy malas (callejón urbano / bosque)
-  maxSpeedKmh: 120, // DH y saltos; evita saltos espurios sin recortar bajadas reales
+  maxSpeedKmh: 200, // aumentado de 120 a 200 para aceptar e-bikes y evitar rechazo de puntos legítimos con ruidos GPS
   kalmanQ: 0.001, // bajo process noise
   kalmanR: 0.01, // measurement noise
   douglasPeuckerTolerance: 5, // 5 metros tolerancia
